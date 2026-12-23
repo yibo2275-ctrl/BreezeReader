@@ -1,0 +1,65 @@
+{
+  "pages": [
+    {
+      "path": "pages/bookshelf/index",
+      "style": {
+        "navigationBarTitleText": "书架",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/reader/index",
+      "style": {
+        "navigationBarTitleText": "阅读",
+        "navigationStyle": "custom",
+        "disableScroll": true,
+        "app-plus": {
+          "bounce": "none",
+          "statusbar": {
+            "immersed": true
+          }
+        }
+      }
+    },
+    {
+      "path": "pages/stats/index",
+      "style": {
+        "navigationBarTitleText": "记录",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/settings/index",
+      "style": {
+        "navigationBarTitleText": "我的",
+        "navigationStyle": "custom"
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "清风阅读",
+    "navigationBarBackgroundColor": "#FAF1E7",
+    "backgroundColor": "#FFFFFF"
+  },
+  "tabBar": {
+    "color": "#8C8C8C",
+    "selectedColor": "#E2524C",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/bookshelf/index",
+        "text": "书架"
+      },
+      {
+        "pagePath": "pages/stats/index",
+        "text": "记录"
+      },
+      {
+        "pagePath": "pages/settings/index",
+        "text": "我的"
+      }
+    ]
+  }
+}

@@ -1,0 +1,230 @@
+package com.windreader.app;
+
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import com.getcapacitor.BridgeActivity;
+
+import java.util.Locale;
+import java.util.UUID;
+
+public class MainActivity extends BridgeActivity {
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private int lastStatusBarPx = 0;
+    private int lastNavBarPx = 0;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        // 1. 适配安卓全面屏与手势导航栏（Edge-to-Edge + 透明手势条）
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(true);
+            controller.setAppearanceLightNavigationBars(true);
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            lastStatusBarPx = bars.top;
+            lastNavBarPx = bars.bottom;
+            injectInsetsToWeb();
+            return windowInsets;
+        });
+
+        // 2. 初始化原生 Android 离线语音引擎（听书）
+        initTts();
+
+        // 3. 挂载原生 JS 桥接（听书、电池、安全区、状态栏深浅切换）
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            webView.addJavascriptInterface(new AndroidNativeBridge(), "AndroidNative");
+        }
+
+        // 4. 适配安卓系统侧滑返回手势
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv == null) {
+                    moveTaskToBack(true);
+                    return;
+                }
+                wv.evaluateJavascript(
+                        "(function(){ if (typeof window.__onAndroidBack === 'function') { return window.__onAndroidBack() ? 'HANDLED' : 'EXIT'; } return 'EXIT'; })()",
+                        result -> {
+                            if (result == null || !result.contains("HANDLED")) {
+                                moveTaskToBack(true);
+                            }
+                        }
+                );
+            }
+        });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        injectInsetsToWeb();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+            tts = null;
+        }
+        super.onDestroy();
+    }
+
+    private void initTts() {
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS && tts != null) {
+                int res = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    res = tts.setLanguage(Locale.CHINESE);
+                }
+                ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override
+                    public void onStart(String utteranceId) {}
+
+                    @Override
+                    public void onDone(String utteranceId) {
+                        if (utteranceId != null && utteranceId.endsWith("_LAST")) {
+                            runOnUiThread(() -> evalJs("window.__onAndroidTtsEnd && window.__onAndroidTtsEnd()"));
+                        }
+                    }
+
+                    @Override
+                    public void onError(String utteranceId) {
+                        runOnUiThread(() -> evalJs("window.__onAndroidTtsError && window.__onAndroidTtsError('系统语音朗读中断')"));
+                    }
+                });
+            }
+        });
+    }
+
+    private void injectInsetsToWeb() {
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0) density = 1f;
+        int topDp = Math.round(lastStatusBarPx / density);
+        int bottomDp = Math.round(lastNavBarPx / density);
+        evalJs(
+                "document.documentElement.style.setProperty('--android-status-bar','" + topDp + "px');" +
+                "document.documentElement.style.setProperty('--android-nav-bar','" + bottomDp + "px');"
+        );
+    }
+
+    private void evalJs(String js) {
+        WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+        if (wv != null) {
+            wv.post(() -> wv.evaluateJavascript(js, null));
+        }
+    }
+
+    private class AndroidNativeBridge {
+        @JavascriptInterface
+        public String getBatteryInfo() {
+            int level = -1;
+            boolean charging = false;
+            try {
+                IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+                Intent batteryStatus = registerReceiver(null, filter);
+                if (batteryStatus != null) {
+                    int rawLevel = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    if (rawLevel >= 0 && scale > 0) {
+                        level = Math.round((rawLevel * 100f) / scale);
+                    }
+                    int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    charging = (status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL);
+                }
+            } catch (Exception ignored) {
+            }
+            return "{\"level\":" + level + ",\"charging\":" + charging + "}";
+        }
+
+        @JavascriptInterface
+        public String getSafeInsets() {
+            float density = getResources().getDisplayMetrics().density;
+            if (density <= 0) density = 1f;
+            int topDp = Math.round(lastStatusBarPx / density);
+            int bottomDp = Math.round(lastNavBarPx / density);
+            return "{\"top\":" + topDp + ",\"bottom\":" + bottomDp + "}";
+        }
+
+        @JavascriptInterface
+        public void setStatusBarDark(boolean isDarkBg) {
+            runOnUiThread(() -> {
+                WindowInsetsControllerCompat ctrl =
+                        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                if (ctrl != null) {
+                    ctrl.setAppearanceLightStatusBars(!isDarkBg);
+                    ctrl.setAppearanceLightNavigationBars(!isDarkBg);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isTtsAvailable() {
+            return tts != null && ttsReady;
+        }
+
+        @JavascriptInterface
+        public boolean speak(String text, float rate) {
+            if (tts == null || !ttsReady || text == null || text.trim().isEmpty()) {
+                return false;
+            }
+            tts.stop();
+            tts.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
+
+            // 按 600 字切片加入队列，避免部分国产机型单次播报截断
+            String clean = text.trim();
+            int chunkSize = 600;
+            int totalChunks = (clean.length() + chunkSize - 1) / chunkSize;
+            String batchId = UUID.randomUUID().toString();
+            for (int i = 0; i < totalChunks; i++) {
+                int start = i * chunkSize;
+                int end = Math.min(clean.length(), start + chunkSize);
+                String chunk = clean.substring(start, end);
+                String uid = batchId + (i == totalChunks - 1 ? "_LAST" : "_" + i);
+                int mode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                tts.speak(chunk, mode, null, uid);
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void stopSpeak() {
+            if (tts != null) {
+                tts.stop();
+            }
+        }
+    }
+}

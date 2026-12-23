@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">清风阅读</string>
+    <string name="title_activity_main">清风阅读</string>
+    <string name="package_name">com.windreader.app</string>
+    <string name="custom_url_scheme">com.windreader.app</string>
+</resources>

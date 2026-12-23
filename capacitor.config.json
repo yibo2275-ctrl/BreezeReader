@@ -1,0 +1,9 @@
+{
+  "appId": "com.windreader.app",
+  "appName": "清风阅读",
+  "webDir": "dist/build/h5",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#FAF0E6"
+  }
+}
