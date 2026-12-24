@@ -2,8 +2,8 @@
   "name": "清风阅读",
   "appid": "__UNI__WINDREADER",
   "description": "轻量化离线电子书阅读器，支持 TXT/EPUB",
-  "versionName": "1.0.0",
-  "versionCode": "100",
+  "versionName": "1.2.0",
+  "versionCode": "120",
   "transformPx": false,
   "app-plus": {
     "usingComponents": true,
@@ -36,6 +36,7 @@
   },
   "h5": {
     "title": "清风阅读",
+    "publicPath": "./",
     "router": {
       "mode": "hash"
     }

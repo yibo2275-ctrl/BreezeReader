@@ -24,8 +24,9 @@ import java.util.Locale;
 import java.util.UUID;
 
 public class MainActivity extends BridgeActivity {
-    private TextToSpeech tts;
-    private boolean ttsReady = false;
+    private TextToSpeech systemTts;
+    private boolean systemTtsReady = false;
+    private OfflineAiTtsManager aiTtsManager;
     private int lastStatusBarPx = 0;
     private int lastNavBarPx = 0;
 
@@ -55,10 +56,12 @@ public class MainActivity extends BridgeActivity {
             return windowInsets;
         });
 
-        // 2. 初始化原生 Android 离线语音引擎（听书）
-        initTts();
+        // 2. 初始化内置离线 AI 语音引擎（Sherpa-ONNX fanchen-C 187音色）与系统 TTS 兜底
+        aiTtsManager = new OfflineAiTtsManager(this);
+        aiTtsManager.preloadAsync();
+        initSystemTts();
 
-        // 3. 挂载原生 JS 桥接（听书、电池、安全区、状态栏深浅切换）
+        // 3. 挂载原生 JS 桥接
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
             webView.addJavascriptInterface(new AndroidNativeBridge(), "AndroidNative");
@@ -93,23 +96,27 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
-            tts = null;
+        if (aiTtsManager != null) {
+            aiTtsManager.release();
+            aiTtsManager = null;
+        }
+        if (systemTts != null) {
+            systemTts.stop();
+            systemTts.shutdown();
+            systemTts = null;
         }
         super.onDestroy();
     }
 
-    private void initTts() {
-        tts = new TextToSpeech(this, status -> {
-            if (status == TextToSpeech.SUCCESS && tts != null) {
-                int res = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+    private void initSystemTts() {
+        systemTts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS && systemTts != null) {
+                int res = systemTts.setLanguage(Locale.SIMPLIFIED_CHINESE);
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    res = tts.setLanguage(Locale.CHINESE);
+                    res = systemTts.setLanguage(Locale.CHINESE);
                 }
-                ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
-                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                systemTtsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
+                systemTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
                     public void onStart(String utteranceId) {}
 
@@ -192,19 +199,46 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getAiTtsInfo() {
+            boolean avail = aiTtsManager != null && aiTtsManager.isAvailable();
+            int count = aiTtsManager != null ? aiTtsManager.getNumSpeakers() : 0;
+            return "{\"available\":" + avail + ",\"numSpeakers\":" + count + "}";
+        }
+
+        @JavascriptInterface
+        public boolean speakAi(String text, int speakerId, float rate) {
+            if (aiTtsManager == null || !aiTtsManager.isAvailable()) return false;
+            if (systemTts != null) systemTts.stop();
+            aiTtsManager.speak(text, speakerId, rate, new OfflineAiTtsManager.Callback() {
+                @Override
+                public void onComplete() {
+                    runOnUiThread(() -> evalJs("window.__onAndroidTtsEnd && window.__onAndroidTtsEnd()"));
+                }
+
+                @Override
+                public void onError(String message) {
+                    String safeMsg = message == null ? "AI 语音播放失败" : message.replace("'", "");
+                    runOnUiThread(() -> evalJs("window.__onAndroidTtsError && window.__onAndroidTtsError('" + safeMsg + "')"));
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
         public boolean isTtsAvailable() {
-            return tts != null && ttsReady;
+            return (aiTtsManager != null && aiTtsManager.isAvailable())
+                    || (systemTts != null && systemTtsReady);
         }
 
         @JavascriptInterface
         public boolean speak(String text, float rate) {
-            if (tts == null || !ttsReady || text == null || text.trim().isEmpty()) {
+            if (aiTtsManager != null) aiTtsManager.stop();
+            if (systemTts == null || !systemTtsReady || text == null || text.trim().isEmpty()) {
                 return false;
             }
-            tts.stop();
-            tts.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
+            systemTts.stop();
+            systemTts.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
 
-            // 按 600 字切片加入队列，避免部分国产机型单次播报截断
             String clean = text.trim();
             int chunkSize = 600;
             int totalChunks = (clean.length() + chunkSize - 1) / chunkSize;
@@ -215,16 +249,15 @@ public class MainActivity extends BridgeActivity {
                 String chunk = clean.substring(start, end);
                 String uid = batchId + (i == totalChunks - 1 ? "_LAST" : "_" + i);
                 int mode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                tts.speak(chunk, mode, null, uid);
+                systemTts.speak(chunk, mode, null, uid);
             }
             return true;
         }
 
         @JavascriptInterface
         public void stopSpeak() {
-            if (tts != null) {
-                tts.stop();
-            }
+            if (aiTtsManager != null) aiTtsManager.stop();
+            if (systemTts != null) systemTts.stop();
         }
     }
 }

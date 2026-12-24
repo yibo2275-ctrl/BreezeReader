@@ -21,3 +21,7 @@ android/app/src/main/assets/public/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Large offline AI TTS binaries & models
+android/app/libs/*.aar
+android/app/src/main/assets/tts-model/

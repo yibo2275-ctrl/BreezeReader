@@ -237,11 +237,14 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useBookshelfStore, type SortMode } from '@/stores/bookshelf'
+import { useSettingsStore } from '@/stores/settings'
+import { cloudSyncService } from '@/core/sync'
 import type { BookMeta } from '@/types/ebook'
 import BookCover from '@/components/BookCover.vue'
 import { formatFileSize } from '@/utils/text'
 
 const bookshelfStore = useBookshelfStore()
+const settingsStore = useSettingsStore()
 
 const viewMode = ref<'grid' | 'list'>('grid')
 const sortMode = ref<SortMode>('lastRead')
@@ -259,6 +262,14 @@ const showMoveModal = ref(false)
 onShow(async () => {
   if (!bookshelfStore.initialized) {
     await bookshelfStore.init()
+  }
+  if (await cloudSyncService.canSync()) {
+    const res = await cloudSyncService.syncNow({ silent: true })
+    if (res.ok) {
+      await settingsStore.init()
+      bookshelfStore.initialized = false
+      await bookshelfStore.init()
+    }
   }
 })
 

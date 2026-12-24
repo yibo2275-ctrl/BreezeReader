@@ -1,18 +1,36 @@
 /**
  * 跨端离线听书（TTS）封装
- * - Android APK（Capacitor）：调用 MainActivity 注入的 window.AndroidNative（原生 TextToSpeech，支持系统已安装的所有离线音色/MultiTTS）
+ * - Android APK（Capacitor）：优先使用内置 Sherpa-ONNX (vits-zh-hf-fanchen-C, 187 音色) 离线 AI 语音，可切换系统 TTS 兜底
  * - H5 浏览器端：Web Speech API (speechSynthesis)
- * - App-Plus（iOS）：AVSpeechSynthesizer
  */
 export interface TtsCallbacks {
   onEnd?: () => void
   onError?: (msg: string) => void
 }
 
+export interface TtsVoicePreset {
+  id: string
+  name: string
+  tag: string
+  engine: 'ai' | 'system'
+  speakerId: number
+}
+
+export const AI_VOICE_PRESETS: TtsVoicePreset[] = [
+  { id: 'ai-yujie-1', name: '清冷御姐', tag: '御姐', engine: 'ai', speakerId: 77 },
+  { id: 'ai-yujie-2', name: '知性御姐', tag: '御姐', engine: 'ai', speakerId: 120 },
+  { id: 'ai-mengmei-1', name: '元气萌妹', tag: '萌妹', engine: 'ai', speakerId: 15 },
+  { id: 'ai-mengmei-2', name: '软糯少女', tag: '萌妹', engine: 'ai', speakerId: 33 },
+  { id: 'ai-gentle', name: '温柔女声', tag: '温柔', engine: 'ai', speakerId: 99 },
+  { id: 'system', name: '系统语音', tag: '系统', engine: 'system', speakerId: -1 }
+]
+
 interface AndroidNativeApi {
   getBatteryInfo?: () => string
   getSafeInsets?: () => string
   setStatusBarDark?: (isDarkBg: boolean) => void
+  getAiTtsInfo?: () => string
+  speakAi?: (text: string, speakerId: number, rate: number) => boolean
   isTtsAvailable?: () => boolean
   speak?: (text: string, rate: number) => boolean
   stopSpeak?: () => void
@@ -30,6 +48,8 @@ declare global {
 class TtsEngine {
   private speaking = false
   private rate = 1.0
+  private engineMode: 'ai' | 'system' = 'ai'
+  private speakerId = 77
   private timerId: ReturnType<typeof setTimeout> | null = null
   private activeCallbacks: TtsCallbacks | null = null
 
@@ -37,8 +57,41 @@ class TtsEngine {
     return this.speaking
   }
 
+  getRate(): number {
+    return this.rate
+  }
+
   setRate(rate: number) {
-    this.rate = Math.max(0.5, Math.min(2.0, rate))
+    this.rate = Math.max(0.6, Math.min(2.0, rate))
+  }
+
+  getVoiceConfig(): { engine: 'ai' | 'system'; speakerId: number } {
+    return { engine: this.engineMode, speakerId: this.speakerId }
+  }
+
+  setVoiceConfig(engine: 'ai' | 'system', speakerId: number) {
+    this.engineMode = engine
+    if (speakerId >= 0) {
+      this.speakerId = Math.max(0, Math.min(186, Math.round(speakerId)))
+    }
+  }
+
+  getAiInfo(): { available: boolean; numSpeakers: number } {
+    if (typeof window !== 'undefined' && window.AndroidNative?.getAiTtsInfo) {
+      try {
+        const parsed = JSON.parse(window.AndroidNative.getAiTtsInfo()) as {
+          available?: boolean
+          numSpeakers?: number
+        }
+        return {
+          available: Boolean(parsed.available),
+          numSpeakers: parsed.numSpeakers || 187
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { available: false, numSpeakers: 0 }
   }
 
   setSleepTimer(minutes: number, onExpire?: () => void) {
@@ -67,8 +120,7 @@ class TtsEngine {
 
     this.activeCallbacks = callbacks || null
 
-    // 1. 优先使用 Android 原生 TextToSpeech（Capacitor 桥接）
-    if (typeof window !== 'undefined' && window.AndroidNative?.speak) {
+    if (typeof window !== 'undefined' && window.AndroidNative) {
       window.__onAndroidTtsEnd = () => {
         if (!this.speaking) return
         this.speaking = false
@@ -80,20 +132,32 @@ class TtsEngine {
         this.speaking = false
         const cb = this.activeCallbacks
         this.activeCallbacks = null
-        cb?.onError?.(msg || '系统语音朗读失败')
+        cb?.onError?.(msg || '语音朗读失败')
       }
 
-      const ok = window.AndroidNative.speak(cleanText, this.rate)
-      if (ok) {
-        this.speaking = true
+      // 1. 内置离线 AI 语音（Sherpa-ONNX fanchen-C）
+      if (this.engineMode === 'ai' && window.AndroidNative.speakAi) {
+        const ok = window.AndroidNative.speakAi(cleanText, this.speakerId, this.rate)
+        if (ok) {
+          this.speaking = true
+          return
+        }
+      }
+
+      // 2. 系统 TTS 引擎兜底
+      if (window.AndroidNative.speak) {
+        const ok = window.AndroidNative.speak(cleanText, this.rate)
+        if (ok) {
+          this.speaking = true
+          return
+        }
+        this.activeCallbacks = null
+        callbacks?.onError?.('系统语音引擎未就绪，请尝试切换内置 AI 音色')
         return
       }
-      this.activeCallbacks = null
-      callbacks?.onError?.('请先在手机「系统设置 → 无障碍/文字转语音」中启用中文语音引擎')
-      return
     }
 
-    // 2. H5 浏览器 Web Speech API
+    // 3. H5 浏览器 Web Speech API
     // #ifdef H5
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const utterance = new SpeechSynthesisUtterance(cleanText)
@@ -111,27 +175,6 @@ class TtsEngine {
       this.speaking = true
       window.speechSynthesis.speak(utterance)
       return
-    }
-    // #endif
-
-    // 3. App-Plus iOS 兜底
-    // #ifdef APP-PLUS
-    try {
-      const osName = uni.getSystemInfoSync().platform
-      if (osName === 'ios') {
-        const AVSpeechSynthesizer = plus.ios.importClass('AVSpeechSynthesizer')
-        const AVSpeechUtterance = plus.ios.importClass('AVSpeechUtterance')
-        const AVSpeechSynthesisVoice = plus.ios.importClass('AVSpeechSynthesisVoice')
-        const synth = new AVSpeechSynthesizer()
-        const utterance = AVSpeechUtterance.speechUtteranceWithString(cleanText)
-        utterance.setVoice(AVSpeechSynthesisVoice.voiceWithLanguage('zh-CN'))
-        utterance.setRate(Math.min(0.65, 0.45 * this.rate))
-        this.speaking = true
-        synth.speakUtterance(utterance)
-        return
-      }
-    } catch {
-      // Fallback error below
     }
     // #endif
 

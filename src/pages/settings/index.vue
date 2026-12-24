@@ -144,6 +144,24 @@
         </view>
       </view>
 
+      <view class="menu-row clickable" @tap="openSyncModal">
+        <view class="row-left">
+          <view class="menu-ico ico-cloud">云</view>
+          <view class="row-text">
+            <text class="row-name">云端同步（手机 / 网页）</text>
+            <text class="row-sub">
+              {{ syncEmail ? `已连接 ${syncEmail}` : '登录风序曲站长账号，跨端同步阅读进度' }}
+            </text>
+          </view>
+        </view>
+        <view class="row-right">
+          <view class="pill-btn" @tap.stop="handleQuickSync">
+            {{ syncing ? '同步中' : syncEmail ? '同步' : '登录' }}
+          </view>
+          <text class="row-arrow">›</text>
+        </view>
+      </view>
+
       <view class="menu-row clickable" @tap="exportBackup">
         <view class="row-left">
           <view class="menu-ico ico-blue">备</view>
@@ -185,7 +203,7 @@
           <text class="row-name">关于清风阅读</text>
         </view>
         <view class="row-right">
-          <text class="row-hint">v1.0.0</text>
+          <text class="row-hint">v1.2.0</text>
           <text class="row-arrow">›</text>
         </view>
       </view>
@@ -202,6 +220,35 @@
         </view>
       </view>
     </view>
+
+    <!-- 云端同步登录与管理弹窗 -->
+    <view v-if="showSyncModal" class="modal-mask" @tap.self="showSyncModal = false">
+      <view class="modal-card">
+        <text class="modal-title">云端进度同步</text>
+        <template v-if="syncEmail">
+          <text class="sync-status-line">当前账号：{{ syncEmail }}</text>
+          <text class="sync-status-line">服务器：{{ syncServerUrl }}</text>
+          <text class="sync-status-line">上次同步：{{ lastSyncText }}</text>
+          <view class="modal-footer">
+            <view v-if="!isEmbeddedWeb" class="modal-btn cancel" @tap="handleSyncLogout">退出登录</view>
+            <view class="modal-btn primary" @tap="handleManualSync">
+              {{ syncing ? '同步中…' : '立即同步' }}
+            </view>
+          </view>
+        </template>
+        <template v-else>
+          <input v-model="syncServerUrl" class="modal-input" placeholder="服务器地址（如 https://windprologue.com）" />
+          <input v-model="loginEmail" class="modal-input" placeholder="风序曲站长邮箱" />
+          <input v-model="loginPassword" class="modal-input" password placeholder="账号密码" />
+          <view class="modal-footer">
+            <view class="modal-btn cancel" @tap="showSyncModal = false">取消</view>
+            <view class="modal-btn primary" @tap="handleSyncLogin">
+              {{ syncing ? '登录中…' : '登录并同步' }}
+            </view>
+          </view>
+        </template>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -211,6 +258,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { useSettingsStore } from '@/stores/settings'
 import { useBookshelfStore } from '@/stores/bookshelf'
 import { storageService, type BackupPayload } from '@/core/storage'
+import { cloudSyncService } from '@/core/sync'
 
 const settingsStore = useSettingsStore()
 const bookshelfStore = useBookshelfStore()
@@ -220,12 +268,38 @@ const readerName = ref('清风读者')
 const showNameModal = ref(false)
 const editingName = ref('')
 
+const isEmbeddedWeb = cloudSyncService.isEmbeddedWebsiteMode()
+const showSyncModal = ref(false)
+const syncing = ref(false)
+const syncServerUrl = ref('https://windprologue.com')
+const syncEmail = ref('')
+const syncLastAt = ref(0)
+const loginEmail = ref('')
+const loginPassword = ref('')
+
+const lastSyncText = computed(() => {
+  if (!syncLastAt.value) return '尚未同步'
+  const d = new Date(syncLastAt.value)
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+})
+
+async function refreshSyncState() {
+  if (isEmbeddedWeb) {
+    await cloudSyncService.checkEmbeddedSession()
+  }
+  const cfg = await cloudSyncService.getConfig()
+  syncServerUrl.value = cfg.serverUrl
+  syncEmail.value = cfg.email
+  syncLastAt.value = cfg.lastSyncAt
+}
+
 onShow(async () => {
   if (!bookshelfStore.initialized) {
     await bookshelfStore.init()
   }
   const savedName = await storageService.getKV<string>('readerName')
   if (savedName) readerName.value = savedName
+  await refreshSyncState()
 })
 
 const avatarChar = computed(() => (readerName.value.trim().slice(0, 1) || '风'))
@@ -350,11 +424,79 @@ function resetReaderSettings() {
   })
 }
 
+function openSyncModal() {
+  loginPassword.value = ''
+  showSyncModal.value = true
+}
+
+async function handleQuickSync() {
+  if (!syncEmail.value && !isEmbeddedWeb) {
+    openSyncModal()
+    return
+  }
+  await handleManualSync()
+}
+
+async function handleSyncLogin() {
+  if (!loginEmail.value.trim() || !loginPassword.value) {
+    uni.showToast({ title: '请填写邮箱和密码', icon: 'none' })
+    return
+  }
+  syncing.value = true
+  try {
+    await cloudSyncService.login(syncServerUrl.value, loginEmail.value, loginPassword.value)
+    const res = await cloudSyncService.syncNow({ force: true })
+    await refreshSyncState()
+    if (res.ok) {
+      await settingsStore.init()
+      bookshelfStore.initialized = false
+      await bookshelfStore.init()
+      const savedName = await storageService.getKV<string>('readerName')
+      if (savedName) readerName.value = savedName
+      showSyncModal.value = false
+      uni.showToast({ title: '已登录并同步完成', icon: 'success' })
+    } else {
+      uni.showToast({ title: res.error || '同步失败', icon: 'none' })
+    }
+  } catch (err: any) {
+    uni.showToast({ title: err?.message || '登录失败', icon: 'none' })
+  } finally {
+    syncing.value = false
+  }
+}
+
+async function handleManualSync() {
+  syncing.value = true
+  try {
+    const res = await cloudSyncService.syncNow({ force: true })
+    await refreshSyncState()
+    if (res.ok) {
+      await settingsStore.init()
+      bookshelfStore.initialized = false
+      await bookshelfStore.init()
+      const savedName = await storageService.getKV<string>('readerName')
+      if (savedName) readerName.value = savedName
+      uni.showToast({ title: '云端同步成功', icon: 'success' })
+    } else {
+      uni.showToast({ title: res.error || '同步失败', icon: 'none' })
+    }
+  } finally {
+    syncing.value = false
+  }
+}
+
+async function handleSyncLogout() {
+  await cloudSyncService.logout()
+  await refreshSyncState()
+  showSyncModal.value = false
+  uni.showToast({ title: '已退出云端同步', icon: 'none' })
+}
+
 function showAbout() {
   uni.showModal({
     title: '关于清风阅读',
     content:
-      '版本：v1.0.0\n支持格式：TXT（自动识别 UTF-8 / GBK / GB18030）、EPUB\n数据存储：100% 本地离线存储，无后台追踪、无广告。',
+      '版本：v1.2.0\n支持格式：TXT（自动识别 UTF-8 / GBK / GB18030）、EPUB\n数据存储：本地离线存储 + 私人云端进度同步，内置离线 AI 语音朗读。',
     showCancel: false,
     confirmColor: '#E2524C'
   })
@@ -650,6 +792,9 @@ function showAbout() {
   &.ico-cyan {
     background: linear-gradient(135deg, #5cc5db 0%, #37a4bc 100%);
   }
+  &.ico-cloud {
+    background: linear-gradient(135deg, #59a9f8 0%, #387fe6 100%);
+  }
 }
 
 .row-text {
@@ -756,6 +901,12 @@ function showAbout() {
   border-radius: 14rpx;
   background: #f6f6f6;
   font-size: 28rpx;
+}
+
+.sync-status-line {
+  font-size: 25rpx;
+  color: #666666;
+  line-height: 1.5;
 }
 
 .modal-footer {

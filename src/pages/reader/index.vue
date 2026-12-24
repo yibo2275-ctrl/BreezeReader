@@ -17,8 +17,8 @@
     <!-- 页眉状态栏 -->
     <view class="reader-header" :style="{ color: theme.secondaryText }">
       <text class="header-chapter">{{ displayText(currentChapterTitle) }}</text>
-      <text v-if="ttsActive" class="tts-pill" :style="{ color: theme.accent }" @tap="toggleTts">
-        朗读中 · 点此停止
+      <text v-if="ttsActive" class="tts-pill" :style="{ color: theme.accent }" @tap="openTtsPanel">
+        朗读中 · 调音色
       </text>
     </view>
 
@@ -180,9 +180,9 @@
           <text class="action-icon">Aa</text>
           <text class="action-label">排版</text>
         </view>
-        <view class="action-item" :style="{ color: ttsActive ? theme.accent : theme.text }" @tap="toggleTts">
+        <view class="action-item" :style="{ color: ttsActive ? theme.accent : theme.text }" @tap="openTtsPanel">
           <text class="action-icon">♪</text>
-          <text class="action-label">{{ ttsActive ? '停止' : '听书' }}</text>
+          <text class="action-label">{{ ttsActive ? '朗读中' : '听书' }}</text>
         </view>
       </view>
     </view>
@@ -215,6 +215,23 @@
       :theme="theme"
       @close="settingsVisible = false"
       @update="handleUpdateSettings"
+    />
+
+    <!-- 离线 AI 听书音色与语速面板 -->
+    <TtsControlPanel
+      :visible="ttsPanelVisible"
+      :tts-active="ttsActive"
+      :engine="ttsEngineMode"
+      :speaker-id="ttsSpeakerId"
+      :rate="ttsRate"
+      :sleep-minutes="ttsSleepMinutes"
+      :theme="theme"
+      @close="ttsPanelVisible = false"
+      @change-voice="handleChangeTtsVoice"
+      @change-rate="handleChangeTtsRate"
+      @change-sleep="handleChangeTtsSleep"
+      @preview="handlePreviewTtsVoice"
+      @toggle-play="handleToggleTtsPlay"
     />
 
     <!-- 长按划线与批注弹窗 -->
@@ -257,10 +274,13 @@ import { useSettingsStore } from '@/stores/settings'
 import { useBookshelfStore } from '@/stores/bookshelf'
 import { paginateChapter } from '@/core/paginator'
 import { ttsEngine } from '@/core/tts'
+import { storageService } from '@/core/storage'
+import { cloudSyncService } from '@/core/sync'
 import { toTraditionalChinese } from '@/utils/text'
 import type { Bookmark, NoteColor, PageParagraphSlice, PageSlice, ReaderSettings, SearchResult } from '@/types/ebook'
 import TocDrawer from '@/components/TocDrawer.vue'
 import ReaderSettingsPanel from '@/components/ReaderSettingsPanel.vue'
+import TtsControlPanel from '@/components/TtsControlPanel.vue'
 
 const readerStore = useReaderStore()
 const settingsStore = useSettingsStore()
@@ -278,7 +298,12 @@ const scrollTop = ref(0)
 const toolbarVisible = ref(false)
 const drawerVisible = ref(false)
 const settingsVisible = ref(false)
+const ttsPanelVisible = ref(false)
 const ttsActive = ref(false)
+const ttsEngineMode = ref<'ai' | 'system'>('ai')
+const ttsSpeakerId = ref(77)
+const ttsRate = ref(1.0)
+const ttsSleepMinutes = ref(0)
 const transitionClass = ref('')
 const clockText = ref('')
 const batteryLevel = ref(-1)
@@ -470,6 +495,10 @@ onLoad(async (query) => {
         noteModalVisible.value = false
         return true
       }
+      if (ttsPanelVisible.value) {
+        ttsPanelVisible.value = false
+        return true
+      }
       if (settingsVisible.value) {
         settingsVisible.value = false
         return true
@@ -491,6 +520,16 @@ onLoad(async (query) => {
   if (!bookshelfStore.initialized) await bookshelfStore.init()
   syncReaderStatusBar()
 
+  // 读取上次保存的听书音色与语速偏好
+  const savedTts = await storageService.getKV<{ engine?: 'ai' | 'system'; speakerId?: number; rate?: number }>('ttsConfig')
+  if (savedTts) {
+    if (savedTts.engine === 'ai' || savedTts.engine === 'system') ttsEngineMode.value = savedTts.engine
+    if (typeof savedTts.speakerId === 'number') ttsSpeakerId.value = savedTts.speakerId
+    if (typeof savedTts.rate === 'number') ttsRate.value = savedTts.rate
+  }
+  ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsSpeakerId.value)
+  ttsEngine.setRate(ttsRate.value)
+
   const bookId = query?.id ? decodeURIComponent(String(query.id)) : bookshelfStore.books[0]?.id
   if (!bookId) {
     uni.showToast({ title: '未找到书籍', icon: 'none' })
@@ -509,6 +548,7 @@ onLoad(async (query) => {
 onUnmounted(() => {
   flushReadingTime()
   persistProgress()
+  cloudSyncService.syncNow({ silent: true, force: true })
   ttsEngine.stop()
   if (typeof window !== 'undefined') {
     window.__onAndroidBack = prevAndroidBack
@@ -743,6 +783,67 @@ function handleExportNotes() {
       uni.showToast({ title: '笔记 Markdown 已复制', icon: 'none' })
     }
   })
+}
+
+function openTtsPanel() {
+  toolbarVisible.value = false
+  ttsPanelVisible.value = true
+}
+
+function saveTtsPrefs() {
+  ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsSpeakerId.value)
+  ttsEngine.setRate(ttsRate.value)
+  storageService.setKV('ttsConfig', {
+    engine: ttsEngineMode.value,
+    speakerId: ttsSpeakerId.value,
+    rate: ttsRate.value
+  })
+}
+
+function handleChangeTtsVoice(engine: 'ai' | 'system', speakerId: number) {
+  ttsEngineMode.value = engine
+  if (speakerId >= 0) ttsSpeakerId.value = speakerId
+  saveTtsPrefs()
+  if (ttsActive.value) {
+    startCurrentTts()
+  }
+}
+
+function handleChangeTtsRate(rate: number) {
+  ttsRate.value = rate
+  saveTtsPrefs()
+  if (ttsActive.value) {
+    startCurrentTts()
+  }
+}
+
+function handleChangeTtsSleep(minutes: number) {
+  ttsSleepMinutes.value = minutes
+  if (minutes > 0) {
+    ttsEngine.setSleepTimer(minutes, () => {
+      ttsActive.value = false
+      uni.showToast({ title: '定时听书已自动停止', icon: 'none' })
+    })
+  } else {
+    ttsEngine.clearSleepTimer()
+  }
+}
+
+function handlePreviewTtsVoice() {
+  ttsActive.value = false
+  ttsEngine.speak('你好，欢迎使用清风阅读，这是当前音色的离线朗读试听效果。', {
+    onError: (msg) => uni.showToast({ title: msg, icon: 'none' })
+  })
+}
+
+function handleToggleTtsPlay() {
+  if (ttsActive.value) {
+    ttsEngine.stop()
+    ttsActive.value = false
+    return
+  }
+  ttsPanelVisible.value = false
+  startCurrentTts()
 }
 
 function startCurrentTts() {

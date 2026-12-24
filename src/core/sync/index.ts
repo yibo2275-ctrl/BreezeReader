@@ -1,0 +1,281 @@
+import { storageService } from '@/core/storage'
+import type { BookGroup, Bookmark, DailyReadingStat, ReaderSettings, ReadingNote } from '@/types/ebook'
+
+export interface CloudSyncConfig {
+  serverUrl: string
+  token: string
+  email: string
+  nickname: string
+  lastSyncAt: number
+}
+
+interface SyncBookProgress {
+  bookId: string
+  title: string
+  format: string
+  chapterIndex: number
+  pageIndex: number
+  progress: number
+  lastReadAt: number
+  pinned?: boolean
+  groupId?: string
+}
+
+interface SyncPayload {
+  version: number
+  updatedAt: number
+  readerName?: string
+  settings?: ReaderSettings | null
+  groups?: BookGroup[]
+  bookmarks?: Bookmark[]
+  notes?: ReadingNote[]
+  stats?: DailyReadingStat[]
+  bookProgress?: SyncBookProgress[]
+}
+
+const DEFAULT_SERVER = 'https://windprologue.com'
+const CONFIG_KEY = 'cloudSyncConfig'
+
+class CloudSyncService {
+  private syncing = false
+  private lastAutoSyncAt = 0
+
+  isEmbeddedWebsiteMode(): boolean {
+    if (typeof window === 'undefined') return false
+    return window.location.pathname.startsWith('/breeze/')
+  }
+
+  async getConfig(): Promise<CloudSyncConfig> {
+    const saved = await storageService.getKV<Partial<CloudSyncConfig>>(CONFIG_KEY)
+    const serverUrl = this.isEmbeddedWebsiteMode()
+      ? window.location.origin
+      : (saved?.serverUrl || DEFAULT_SERVER).replace(/\/+$/, '')
+
+    return {
+      serverUrl,
+      token: saved?.token || '',
+      email: saved?.email || '',
+      nickname: saved?.nickname || '',
+      lastSyncAt: saved?.lastSyncAt || 0
+    }
+  }
+
+  async saveConfig(patch: Partial<CloudSyncConfig>): Promise<CloudSyncConfig> {
+    const prev = await this.getConfig()
+    const next: CloudSyncConfig = {
+      ...prev,
+      ...patch,
+      serverUrl: (patch.serverUrl ?? prev.serverUrl ?? DEFAULT_SERVER).replace(/\/+$/, '')
+    }
+    await storageService.setKV(CONFIG_KEY, next)
+    return next
+  }
+
+  async checkEmbeddedSession(): Promise<{ email: string; nickname: string } | null> {
+    if (!this.isEmbeddedWebsiteMode()) return null
+    try {
+      const res = await fetch('/breeze/session', { credentials: 'include' })
+      if (!res.ok) return null
+      const data = (await res.json()) as { user?: { email: string; nickname: string } | null }
+      if (data.user) {
+        await this.saveConfig({
+          serverUrl: window.location.origin,
+          email: data.user.email,
+          nickname: data.user.nickname
+        })
+        return data.user
+      }
+    } catch {
+      // ignore
+    }
+    return null
+  }
+
+  async login(serverUrl: string, email: string, password: string): Promise<CloudSyncConfig> {
+    const base = (serverUrl || DEFAULT_SERVER).trim().replace(/\/+$/, '')
+    const res = await fetch(`${base}/breeze/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: this.isEmbeddedWebsiteMode() ? 'include' : 'omit',
+      body: JSON.stringify({ email: email.trim(), password })
+    })
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data?.data?.message || data?.message || '登录失败，请检查邮箱、密码或网络')
+    }
+
+    return this.saveConfig({
+      serverUrl: base,
+      token: data.token || '',
+      email: data.user?.email || email.trim(),
+      nickname: data.user?.nickname || ''
+    })
+  }
+
+  async logout(): Promise<void> {
+    const cfg = await this.getConfig()
+    try {
+      const headers: Record<string, string> = {}
+      if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`
+      await fetch(`${cfg.serverUrl}/breeze/logout`, {
+        method: 'POST',
+        headers,
+        credentials: this.isEmbeddedWebsiteMode() ? 'include' : 'omit'
+      })
+    } catch {
+      // ignore
+    }
+    await this.saveConfig({ token: '', email: '', nickname: '', lastSyncAt: 0 })
+  }
+
+  async canSync(): Promise<boolean> {
+    if (this.isEmbeddedWebsiteMode()) return true
+    const cfg = await this.getConfig()
+    return Boolean(cfg.token && cfg.serverUrl)
+  }
+
+  async syncNow(options?: { silent?: boolean; force?: boolean }): Promise<{ ok: boolean; updatedAt?: number; error?: string }> {
+    const silent = Boolean(options?.silent)
+    const force = Boolean(options?.force)
+
+    if (this.syncing) return { ok: false, error: '正在同步中' }
+    if (!force && silent && Date.now() - this.lastAutoSyncAt < 15000) {
+      return { ok: false }
+    }
+
+    const cfg = await this.getConfig()
+    const embedded = this.isEmbeddedWebsiteMode()
+    if (!embedded && !cfg.token) {
+      return { ok: false, error: '请先登录云端同步账号' }
+    }
+
+    this.syncing = true
+    try {
+      const localPayload = await this.buildLocalPayload()
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (!embedded && cfg.token) {
+        headers.Authorization = `Bearer ${cfg.token}`
+      }
+
+      const res = await fetch(`${cfg.serverUrl}/breeze/sync`, {
+        method: 'POST',
+        headers,
+        credentials: embedded ? 'include' : 'omit',
+        body: JSON.stringify(localPayload)
+      })
+
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, error: '登录已过期，请重新登录云端同步账号' }
+      }
+      if (!res.ok) {
+        return { ok: false, error: `同步失败（HTTP ${res.status}）` }
+      }
+
+      const data = (await res.json()) as { payload?: SyncPayload; updatedAt?: number }
+      if (data.payload) {
+        await this.applyRemotePayload(data.payload)
+      }
+
+      const now = data.updatedAt || Date.now()
+      this.lastAutoSyncAt = Date.now()
+      await this.saveConfig({ lastSyncAt: now })
+      return { ok: true, updatedAt: now }
+    } catch (err: any) {
+      if (!silent) {
+        console.error('Cloud sync failed:', err)
+      }
+      return { ok: false, error: err?.message || '网络不可用，已保存在本地' }
+    } finally {
+      this.syncing = false
+    }
+  }
+
+  private async buildLocalPayload(): Promise<SyncPayload> {
+    const [settings, groups, bookmarks, notes, stats, books, readerName] = await Promise.all([
+      storageService.getKV<ReaderSettings>('settings'),
+      storageService.getKV<BookGroup[]>('groups'),
+      storageService.getBookmarks(),
+      storageService.getNotes(),
+      storageService.getStats(),
+      storageService.getAllBooks(),
+      storageService.getKV<string>('readerName')
+    ])
+
+    const bookProgress: SyncBookProgress[] = books.map((b) => ({
+      bookId: b.id,
+      title: b.title,
+      format: b.format,
+      chapterIndex: b.currentChapterIndex,
+      pageIndex: b.currentPageIndex,
+      progress: b.progress,
+      lastReadAt: b.lastReadAt,
+      pinned: b.pinned,
+      groupId: b.groupId
+    }))
+
+    return {
+      version: 2,
+      updatedAt: Date.now(),
+      readerName: readerName || undefined,
+      settings,
+      groups: groups || [],
+      bookmarks,
+      notes,
+      stats,
+      bookProgress
+    }
+  }
+
+  private async applyRemotePayload(payload: SyncPayload): Promise<void> {
+    if (payload.readerName) {
+      await storageService.setKV('readerName', payload.readerName)
+    }
+    if (payload.settings) {
+      await storageService.setKV('settings', payload.settings)
+    }
+    if (Array.isArray(payload.groups)) {
+      await storageService.setKV('groups', payload.groups)
+    }
+    if (Array.isArray(payload.bookmarks)) {
+      for (const bm of payload.bookmarks) {
+        await storageService.saveBookmark(bm)
+      }
+    }
+    if (Array.isArray(payload.notes)) {
+      for (const n of payload.notes) {
+        await storageService.saveNote(n)
+      }
+    }
+    if (Array.isArray(payload.stats)) {
+      for (const s of payload.stats) {
+        await storageService.saveDailyStat(s)
+      }
+    }
+    if (Array.isArray(payload.bookProgress) && payload.bookProgress.length > 0) {
+      const books = await storageService.getAllBooks()
+      const byKey = new Map<string, SyncBookProgress>()
+      for (const p of payload.bookProgress) {
+        byKey.set(`${p.title}::${p.format}`, p)
+        if (p.bookId) byKey.set(p.bookId, p)
+      }
+
+      for (const b of books) {
+        const remote = byKey.get(`${b.title}::${b.format}`) || byKey.get(b.id)
+        if (remote && (remote.lastReadAt || 0) > (b.lastReadAt || 0)) {
+          await storageService.saveBook({
+            ...b,
+            currentChapterIndex: remote.chapterIndex,
+            currentPageIndex: remote.pageIndex,
+            progress: remote.progress,
+            lastReadAt: remote.lastReadAt,
+            pinned: remote.pinned ?? b.pinned,
+            groupId: remote.groupId ?? b.groupId
+          })
+        }
+      }
+    }
+  }
+}
+
+export const cloudSyncService = new CloudSyncService()
