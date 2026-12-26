@@ -186,6 +186,15 @@ class StorageService {
     return data?.chapters?.[chapterIndex] || null
   }
 
+  async getBookBundle(bookId: string): Promise<{ outlines: ChapterOutline[]; chapters: ChapterContent[] } | null> {
+    if (hasIndexedDB()) {
+      const data = await this.idbGet<StoredBookChapters>(STORES.chapters, bookId)
+      return data ? { outlines: data.outlines || [], chapters: data.chapters || [] } : null
+    }
+    const data = uni.getStorageSync(`wr_chapters_${bookId}`) as StoredBookChapters | undefined
+    return data ? { outlines: data.outlines || [], chapters: data.chapters || [] } : null
+  }
+
   async searchInBook(bookId: string, keyword: string, maxResults = 60): Promise<SearchResult[]> {
     const q = keyword.trim().toLowerCase()
     if (!q) return []

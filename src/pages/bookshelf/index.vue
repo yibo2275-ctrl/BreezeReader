@@ -202,8 +202,8 @@
     </view>
 
     <!-- 新建分组弹窗 -->
-    <view v-if="showGroupModal" class="modal-mask" @tap.self="showGroupModal = false">
-      <view class="modal-card">
+    <view v-if="showGroupModal" class="modal-mask" @tap="showGroupModal = false">
+      <view class="modal-card" @tap.stop>
         <text class="modal-title">新建书架分组</text>
         <input v-model="newGroupName" class="modal-input" placeholder="如：科幻、社科、睡前读物" focus />
         <view class="modal-footer">
@@ -214,8 +214,8 @@
     </view>
 
     <!-- 移动分组弹窗 -->
-    <view v-if="showMoveModal" class="modal-mask" @tap.self="showMoveModal = false">
-      <view class="modal-card">
+    <view v-if="showMoveModal" class="modal-mask" @tap="showMoveModal = false">
+      <view class="modal-card" @tap.stop>
         <text class="modal-title">移动到分组</text>
         <view class="group-picker">
           <view class="picker-row" @tap="confirmMoveGroup('all')">默认（全部）</view>
@@ -454,6 +454,9 @@ function triggerImport() {
       }
       uni.hideLoading()
       uni.showToast({ title: `成功导入 ${importedCount} 本书`, icon: 'success' })
+      if (await cloudSyncService.canSync()) {
+        cloudSyncService.syncNow({ silent: true, force: true })
+      }
     } catch (err) {
       uni.hideLoading()
       console.error(err)

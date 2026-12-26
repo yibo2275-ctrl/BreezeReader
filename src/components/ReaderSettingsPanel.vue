@@ -1,6 +1,6 @@
 <template>
-  <view v-if="visible" class="sheet-mask" @tap.self="$emit('close')">
-    <view class="sheet-panel" :style="{ backgroundColor: theme.surface, color: theme.text }">
+  <view v-if="visible" class="sheet-mask" @tap="$emit('close')">
+    <view class="sheet-panel" :style="{ backgroundColor: theme.surface, color: theme.text }" @tap.stop>
       <view class="sheet-handle" />
 
       <!-- 亮度 -->

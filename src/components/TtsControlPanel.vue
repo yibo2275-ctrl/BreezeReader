@@ -1,11 +1,11 @@
 <template>
-  <view v-if="visible" class="tts-mask" @tap.self="$emit('close')">
-    <view class="tts-sheet" :style="{ backgroundColor: theme.surface, color: theme.text }">
+  <view v-if="visible" class="tts-mask" @tap="$emit('close')">
+    <view class="tts-sheet" :style="{ backgroundColor: theme.surface, color: theme.text }" @tap.stop>
       <view class="sheet-head">
         <view class="head-left">
           <text class="sheet-title">离线 AI 听书</text>
           <text class="sheet-sub" :style="{ color: theme.secondaryText }">
-            {{ engine === 'ai' ? `内置模型 · 音色 #${speakerId}` : '系统默认语音' }}
+            {{ engine === 'ai' ? `Kokoro v1.1 · 音色 #${speakerId}` : '系统默认语音' }}
           </text>
         </view>
         <view class="sample-btn" :style="{ color: theme.accent, borderColor: theme.accent }" @tap="$emit('preview')">
@@ -34,10 +34,10 @@
         </view>
       </view>
 
-      <!-- 自由探索 0-186 号音色 -->
+      <!-- 自由探索 3-102 号中文音色 -->
       <view v-if="engine === 'ai'" class="section">
         <view class="row-head">
-          <text class="sec-label" :style="{ color: theme.secondaryText }">探索更多音色（0 ~ 186）</text>
+          <text class="sec-label" :style="{ color: theme.secondaryText }">中文音色（3~57 女声 · 58~102 男声）</text>
           <view class="id-stepper">
             <view class="mini-btn" :style="{ borderColor: theme.border }" @tap="stepSpeaker(-1)">-</view>
             <text class="id-num">#{{ speakerId }}</text>
@@ -47,8 +47,8 @@
         <slider
           class="speaker-slider"
           :value="speakerId"
-          :min="0"
-          :max="186"
+          :min="3"
+          :max="102"
           :activeColor="theme.accent"
           block-size="16"
           @change="onSpeakerSlide"
@@ -146,12 +146,12 @@ function selectPreset(item: TtsVoicePreset) {
 }
 
 function stepSpeaker(delta: number) {
-  const next = Math.max(0, Math.min(186, props.speakerId + delta))
+  const next = Math.max(3, Math.min(102, props.speakerId + delta))
   emit('change-voice', 'ai', next)
 }
 
 function onSpeakerSlide(e: any) {
-  const val = Number(e?.detail?.value ?? 77)
+  const val = Number(e?.detail?.value ?? 3)
   emit('change-voice', 'ai', val)
 }
 </script>

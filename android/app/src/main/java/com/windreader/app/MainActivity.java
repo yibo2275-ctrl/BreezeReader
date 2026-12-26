@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.view.KeyEvent;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -27,6 +28,7 @@ public class MainActivity extends BridgeActivity {
     private TextToSpeech systemTts;
     private boolean systemTtsReady = false;
     private OfflineAiTtsManager aiTtsManager;
+    private volatile boolean volumeKeyTurnEnabled = false;
     private int lastStatusBarPx = 0;
     private int lastNavBarPx = 0;
 
@@ -86,6 +88,21 @@ public class MainActivity extends BridgeActivity {
                 );
             }
         });
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (volumeKeyTurnEnabled) {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    String dir = (code == KeyEvent.KEYCODE_VOLUME_DOWN) ? "next" : "prev";
+                    evalJs("window.__onAndroidVolumeKey && window.__onAndroidVolumeKey('" + dir + "')");
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -184,6 +201,11 @@ public class MainActivity extends BridgeActivity {
             int topDp = Math.round(lastStatusBarPx / density);
             int bottomDp = Math.round(lastNavBarPx / density);
             return "{\"top\":" + topDp + ",\"bottom\":" + bottomDp + "}";
+        }
+
+        @JavascriptInterface
+        public void setVolumeKeyTurn(boolean enabled) {
+            volumeKeyTurnEnabled = enabled;
         }
 
         @JavascriptInterface

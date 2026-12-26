@@ -235,8 +235,8 @@
     />
 
     <!-- 长按划线与批注弹窗 -->
-    <view v-if="noteModalVisible" class="note-mask" @tap.self="noteModalVisible = false">
-      <view class="note-card" :style="{ backgroundColor: theme.surface, color: theme.text }">
+    <view v-if="noteModalVisible" class="note-mask" @tap="noteModalVisible = false">
+      <view class="note-card" :style="{ backgroundColor: theme.surface, color: theme.text }" @tap.stop>
         <text class="note-modal-title">划线与想法</text>
         <view class="note-quote-preview" :style="{ backgroundColor: theme.bg, color: theme.secondaryText }">
           {{ selectedParagraphText }}
@@ -301,7 +301,7 @@ const settingsVisible = ref(false)
 const ttsPanelVisible = ref(false)
 const ttsActive = ref(false)
 const ttsEngineMode = ref<'ai' | 'system'>('ai')
-const ttsSpeakerId = ref(77)
+const ttsSpeakerId = ref(3)
 const ttsRate = ref(1.0)
 const ttsSleepMinutes = ref(0)
 const transitionClass = ref('')
@@ -442,6 +442,14 @@ function syncReaderStatusBar() {
   }
 }
 
+function syncVolumeKeyTurn() {
+  if (typeof window !== 'undefined' && window.AndroidNative?.setVolumeKeyTurn) {
+    // 听书时恢复实体音量键调音量，非听书时按设置拦截音量键翻页
+    const active = Boolean(settings.value.volumeKeyTurn) && !ttsActive.value
+    window.AndroidNative.setVolumeKeyTurn(active)
+  }
+}
+
 function updateViewport() {
   const info = uni.getSystemInfoSync()
   let topInset = 0
@@ -514,17 +522,25 @@ onLoad(async (query) => {
       goBack()
       return true
     }
+    window.__onAndroidVolumeKey = (dir) => {
+      toolbarVisible.value = false
+      if (dir === 'next') goNextPage()
+      else goPrevPage()
+    }
   }
 
   if (!settingsStore.initialized) await settingsStore.init()
   if (!bookshelfStore.initialized) await bookshelfStore.init()
   syncReaderStatusBar()
+  syncVolumeKeyTurn()
 
   // 读取上次保存的听书音色与语速偏好
   const savedTts = await storageService.getKV<{ engine?: 'ai' | 'system'; speakerId?: number; rate?: number }>('ttsConfig')
   if (savedTts) {
     if (savedTts.engine === 'ai' || savedTts.engine === 'system') ttsEngineMode.value = savedTts.engine
-    if (typeof savedTts.speakerId === 'number') ttsSpeakerId.value = savedTts.speakerId
+    if (typeof savedTts.speakerId === 'number') {
+      ttsSpeakerId.value = savedTts.speakerId >= 3 && savedTts.speakerId <= 102 ? savedTts.speakerId : 3
+    }
     if (typeof savedTts.rate === 'number') ttsRate.value = savedTts.rate
   }
   ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsSpeakerId.value)
@@ -552,6 +568,8 @@ onUnmounted(() => {
   ttsEngine.stop()
   if (typeof window !== 'undefined') {
     window.__onAndroidBack = prevAndroidBack
+    window.__onAndroidVolumeKey = undefined
+    window.AndroidNative?.setVolumeKeyTurn?.(false)
     window.AndroidNative?.setStatusBarDark?.(false)
   }
   if (clockTimer) clearInterval(clockTimer)
@@ -562,6 +580,13 @@ watch(
   () => theme.value.isDark,
   () => {
     syncReaderStatusBar()
+  }
+)
+
+watch(
+  () => [settings.value.volumeKeyTurn, ttsActive.value],
+  () => {
+    syncVolumeKeyTurn()
   }
 )
 

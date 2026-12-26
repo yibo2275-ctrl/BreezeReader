@@ -11,8 +11,8 @@ import android.util.Log;
 import com.k2fsa.sherpa.onnx.GeneratedAudio;
 import com.k2fsa.sherpa.onnx.OfflineTts;
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -25,12 +25,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 内置 Sherpa-ONNX 离线 AI 语音合成管理器（vits-zh-hf-fanchen-C，187 个中文说话人）
+ * 内置 Sherpa-ONNX 离线 AI 语音合成管理器
+ * 模型：kokoro-int8-multi-lang-v1_1（103 说话人，3~57 中文女声，58~102 中文男声，支持中英混读）
  */
 public class OfflineAiTtsManager {
     private static final String TAG = "OfflineAiTts";
     private static final String MODEL_ASSET_DIR = "tts-model";
-    private static final String MODEL_FILE = "vits-zh-hf-fanchen-C.onnx";
 
     public interface Callback {
         void onComplete();
@@ -43,7 +43,7 @@ public class OfflineAiTtsManager {
 
     private volatile OfflineTts offlineTts;
     private volatile boolean initFailed = false;
-    private volatile int numSpeakers = 187;
+    private volatile int numSpeakers = 103;
     private volatile AudioTrack currentTrack;
 
     public OfflineAiTtsManager(Context context) {
@@ -67,18 +67,24 @@ public class OfflineAiTtsManager {
         if (initFailed) return false;
         try {
             AssetManager assets = appContext.getAssets();
-            File dictDir = copyAssetDirToFiles(assets, MODEL_ASSET_DIR + "/dict", "tts-dict");
+            File dictDir = copyAssetDirToFiles(assets, MODEL_ASSET_DIR + "/dict", "kokoro-dict-v11");
+            File espeakDir = copyAssetDirToFiles(assets, MODEL_ASSET_DIR + "/espeak-ng-data", "kokoro-espeak-v11");
 
-            OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
-            vits.setModel(MODEL_ASSET_DIR + "/" + MODEL_FILE);
-            vits.setLexicon(MODEL_ASSET_DIR + "/lexicon.txt");
-            vits.setTokens(MODEL_ASSET_DIR + "/tokens.txt");
+            OfflineTtsKokoroModelConfig kokoro = new OfflineTtsKokoroModelConfig();
+            kokoro.setModel(MODEL_ASSET_DIR + "/model.int8.onnx");
+            kokoro.setVoices(MODEL_ASSET_DIR + "/voices.bin");
+            kokoro.setTokens(MODEL_ASSET_DIR + "/tokens.txt");
+            kokoro.setLexicon(MODEL_ASSET_DIR + "/lexicon-us-en.txt," + MODEL_ASSET_DIR + "/lexicon-zh.txt");
+            kokoro.setLang("zh");
+            if (espeakDir != null && espeakDir.exists()) {
+                kokoro.setDataDir(espeakDir.getAbsolutePath());
+            }
             if (dictDir != null && dictDir.exists()) {
-                vits.setDictDir(dictDir.getAbsolutePath());
+                kokoro.setDictDir(dictDir.getAbsolutePath());
             }
 
             OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
-            modelConfig.setVits(vits);
+            modelConfig.setKokoro(kokoro);
             modelConfig.setNumThreads(Math.min(4, Math.max(2, Runtime.getRuntime().availableProcessors() / 2)));
             modelConfig.setDebug(false);
             modelConfig.setProvider("cpu");
@@ -86,9 +92,9 @@ public class OfflineAiTtsManager {
             OfflineTtsConfig config = new OfflineTtsConfig();
             config.setModel(modelConfig);
             config.setRuleFsts(
-                    MODEL_ASSET_DIR + "/phone.fst," +
-                    MODEL_ASSET_DIR + "/date.fst," +
-                    MODEL_ASSET_DIR + "/number.fst"
+                    MODEL_ASSET_DIR + "/phone-zh.fst," +
+                    MODEL_ASSET_DIR + "/date-zh.fst," +
+                    MODEL_ASSET_DIR + "/number-zh.fst"
             );
 
             offlineTts = new OfflineTts(assets, config);
@@ -96,10 +102,10 @@ public class OfflineAiTtsManager {
             if (spk > 0) {
                 numSpeakers = spk;
             }
-            Log.i(TAG, "Sherpa-ONNX initialized. sampleRate=" + offlineTts.sampleRate() + ", speakers=" + numSpeakers);
+            Log.i(TAG, "Kokoro v1.1 initialized. sampleRate=" + offlineTts.sampleRate() + ", speakers=" + numSpeakers);
             return true;
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to initialize Sherpa-ONNX", t);
+            Log.e(TAG, "Failed to initialize Kokoro v1.1", t);
             initFailed = true;
             return false;
         }

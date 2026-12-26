@@ -203,15 +203,15 @@
           <text class="row-name">关于清风阅读</text>
         </view>
         <view class="row-right">
-          <text class="row-hint">v1.2.0</text>
+          <text class="row-hint">v1.2.2</text>
           <text class="row-arrow">›</text>
         </view>
       </view>
     </view>
 
     <!-- 修改昵称弹窗 -->
-    <view v-if="showNameModal" class="modal-mask" @tap.self="showNameModal = false">
-      <view class="modal-card">
+    <view v-if="showNameModal" class="modal-mask" @tap="showNameModal = false">
+      <view class="modal-card" @tap.stop>
         <text class="modal-title">修改阅读昵称</text>
         <input v-model="editingName" class="modal-input" maxlength="16" placeholder="输入你的昵称" focus />
         <view class="modal-footer">
@@ -222,8 +222,8 @@
     </view>
 
     <!-- 云端同步登录与管理弹窗 -->
-    <view v-if="showSyncModal" class="modal-mask" @tap.self="showSyncModal = false">
-      <view class="modal-card">
+    <view v-if="showSyncModal" class="modal-mask" @tap="showSyncModal = false">
+      <view class="modal-card" @tap.stop>
         <text class="modal-title">云端进度同步</text>
         <template v-if="syncEmail">
           <text class="sync-status-line">当前账号：{{ syncEmail }}</text>
@@ -496,7 +496,7 @@ function showAbout() {
   uni.showModal({
     title: '关于清风阅读',
     content:
-      '版本：v1.2.0\n支持格式：TXT（自动识别 UTF-8 / GBK / GB18030）、EPUB\n数据存储：本地离线存储 + 私人云端进度同步，内置离线 AI 语音朗读。',
+      '版本：v1.2.2\n支持格式：TXT（自动识别 UTF-8 / GBK / GB18030）、EPUB\n数据存储：本地离线存储 + 私人云端全量书库与进度同步，内置 Kokoro v1.1 离线 AI 语音朗读。',
     showCancel: false,
     confirmColor: '#E2524C'
   })

@@ -1,5 +1,5 @@
 import { storageService } from '@/core/storage'
-import type { BookGroup, Bookmark, DailyReadingStat, ReaderSettings, ReadingNote } from '@/types/ebook'
+import type { BookGroup, Bookmark, BookMeta, ChapterContent, ChapterOutline, DailyReadingStat, ReaderSettings, ReadingNote } from '@/types/ebook'
 
 export interface CloudSyncConfig {
   serverUrl: string
@@ -177,6 +177,9 @@ class CloudSyncService {
         await this.applyRemotePayload(data.payload)
       }
 
+      // 双向同步用户导入的电子书（云端有本地无 -> 拉取；本地有云端无 -> 分块上传）
+      await this.syncBooks(cfg.serverUrl, headers, embedded, data.payload?.bookProgress || [])
+
       const now = data.updatedAt || Date.now()
       this.lastAutoSyncAt = Date.now()
       await this.saveConfig({ lastSyncAt: now })
@@ -188,6 +191,115 @@ class CloudSyncService {
       return { ok: false, error: err?.message || '网络不可用，已保存在本地' }
     } finally {
       this.syncing = false
+    }
+  }
+
+  private bookKeyOf(title: string, format: string): string {
+    return `${title}::${format || 'txt'}`
+  }
+
+  private async syncBooks(
+    serverUrl: string,
+    headers: Record<string, string>,
+    embedded: boolean,
+    remoteProgressList: SyncBookProgress[]
+  ): Promise<void> {
+    const credentials: RequestCredentials = embedded ? 'include' : 'omit'
+    const listRes = await fetch(`${serverUrl}/breeze/books`, { headers, credentials })
+    if (!listRes.ok) return
+
+    const listData = (await listRes.json()) as { books?: Array<{ bookKey: string; meta: BookMeta; updated: number }> }
+    const remoteBooks = listData.books || []
+    const remoteKeySet = new Set(remoteBooks.map((b) => b.bookKey))
+
+    const localBooks = await storageService.getAllBooks()
+    const localKeySet = new Set(localBooks.map((b) => this.bookKeyOf(b.title, b.format)))
+
+    const progressByKey = new Map<string, SyncBookProgress>()
+    for (const p of remoteProgressList) {
+      progressByKey.set(this.bookKeyOf(p.title, p.format), p)
+    }
+
+    // 1. 拉取云端有但本地没有的书
+    for (const rb of remoteBooks) {
+      if (localKeySet.has(rb.bookKey)) continue
+      try {
+        const detailRes = await fetch(`${serverUrl}/breeze/books?key=${encodeURIComponent(rb.bookKey)}`, {
+          headers,
+          credentials
+        })
+        if (!detailRes.ok) continue
+        const detail = (await detailRes.json()) as {
+          meta: BookMeta
+          outlines: ChapterOutline[]
+          chapters: ChapterContent[]
+        }
+        if (!detail.meta || !Array.isArray(detail.chapters)) continue
+
+        const remoteProg = progressByKey.get(rb.bookKey)
+        const mergedMeta: BookMeta = {
+          ...detail.meta,
+          currentChapterIndex: remoteProg?.chapterIndex ?? detail.meta.currentChapterIndex ?? 0,
+          currentPageIndex: remoteProg?.pageIndex ?? detail.meta.currentPageIndex ?? 0,
+          progress: remoteProg?.progress ?? detail.meta.progress ?? 0,
+          lastReadAt: Math.max(detail.meta.lastReadAt || 0, remoteProg?.lastReadAt || 0),
+          pinned: remoteProg?.pinned ?? detail.meta.pinned ?? false,
+          groupId: remoteProg?.groupId ?? detail.meta.groupId ?? 'all'
+        }
+        await storageService.saveBook(mergedMeta)
+        await storageService.saveBookChapters(mergedMeta.id, detail.chapters)
+        localKeySet.add(rb.bookKey)
+      } catch {
+        // 单本拉取失败不影响其他书籍
+      }
+    }
+
+    // 2. 上传本地用户导入但云端没有的书（跳过内置示例书，按 280KB 分块避开 Nginx 体积限制）
+    for (const lb of localBooks) {
+      if (lb.id.startsWith('sample-')) continue
+      const bKey = this.bookKeyOf(lb.title, lb.format)
+      if (remoteKeySet.has(bKey)) continue
+      try {
+        const bundle = await storageService.getBookBundle(lb.id)
+        if (!bundle || bundle.chapters.length === 0) continue
+
+        const chunks: ChapterContent[][] = []
+        let currentBatch: ChapterContent[] = []
+        let currentBytes = 0
+        const maxChunkChars = 140000
+
+        for (const ch of bundle.chapters) {
+          const chSize = JSON.stringify(ch).length
+          if (currentBatch.length > 0 && currentBytes + chSize > maxChunkChars) {
+            chunks.push(currentBatch)
+            currentBatch = []
+            currentBytes = 0
+          }
+          currentBatch.push(ch)
+          currentBytes += chSize
+        }
+        if (currentBatch.length > 0) chunks.push(currentBatch)
+
+        for (let i = 0; i < chunks.length; i++) {
+          const upRes = await fetch(`${serverUrl}/breeze/books`, {
+            method: 'POST',
+            headers,
+            credentials,
+            body: JSON.stringify({
+              bookKey: bKey,
+              meta: i === 0 ? lb : undefined,
+              outlines: i === 0 ? bundle.outlines : undefined,
+              chapters: chunks[i],
+              chunkIndex: i,
+              totalChunks: chunks.length
+            })
+          })
+          if (!upRes.ok) break
+        }
+        remoteKeySet.add(bKey)
+      } catch {
+        // 单本上传失败不影响其他书籍
+      }
     }
   }
 

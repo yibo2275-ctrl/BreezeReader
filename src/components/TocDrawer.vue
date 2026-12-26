@@ -1,6 +1,6 @@
 <template>
-  <view v-if="visible" class="drawer-mask" @tap.self="$emit('close')">
-    <view class="drawer-panel" :style="panelStyle">
+  <view v-if="visible" class="drawer-mask" @tap="$emit('close')">
+    <view class="drawer-panel" :style="panelStyle" @tap.stop>
       <view class="drawer-header" :style="{ borderBottomColor: theme.border }">
         <view class="book-heading">
           <text class="book-name" :style="{ color: theme.text }">{{ bookTitle }}</text>

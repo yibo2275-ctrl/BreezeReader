@@ -17,11 +17,11 @@ export interface TtsVoicePreset {
 }
 
 export const AI_VOICE_PRESETS: TtsVoicePreset[] = [
-  { id: 'ai-yujie-1', name: '清冷御姐', tag: '御姐', engine: 'ai', speakerId: 77 },
-  { id: 'ai-yujie-2', name: '知性御姐', tag: '御姐', engine: 'ai', speakerId: 120 },
-  { id: 'ai-mengmei-1', name: '元气萌妹', tag: '萌妹', engine: 'ai', speakerId: 15 },
-  { id: 'ai-mengmei-2', name: '软糯少女', tag: '萌妹', engine: 'ai', speakerId: 33 },
-  { id: 'ai-gentle', name: '温柔女声', tag: '温柔', engine: 'ai', speakerId: 99 },
+  { id: 'kokoro-f1', name: '温柔女声', tag: '女声', engine: 'ai', speakerId: 3 },
+  { id: 'kokoro-f2', name: '知性御姐', tag: '御姐', engine: 'ai', speakerId: 18 },
+  { id: 'kokoro-f3', name: '甜美萌妹', tag: '萌妹', engine: 'ai', speakerId: 36 },
+  { id: 'kokoro-f4', name: '清亮少女', tag: '少女', engine: 'ai', speakerId: 48 },
+  { id: 'kokoro-m1', name: '磁性男声', tag: '男声', engine: 'ai', speakerId: 66 },
   { id: 'system', name: '系统语音', tag: '系统', engine: 'system', speakerId: -1 }
 ]
 
@@ -29,6 +29,7 @@ interface AndroidNativeApi {
   getBatteryInfo?: () => string
   getSafeInsets?: () => string
   setStatusBarDark?: (isDarkBg: boolean) => void
+  setVolumeKeyTurn?: (enabled: boolean) => void
   getAiTtsInfo?: () => string
   speakAi?: (text: string, speakerId: number, rate: number) => boolean
   isTtsAvailable?: () => boolean
@@ -42,6 +43,7 @@ declare global {
     __onAndroidTtsEnd?: () => void
     __onAndroidTtsError?: (msg: string) => void
     __onAndroidBack?: () => boolean
+    __onAndroidVolumeKey?: (dir: 'next' | 'prev') => void
   }
 }
 
@@ -49,7 +51,7 @@ class TtsEngine {
   private speaking = false
   private rate = 1.0
   private engineMode: 'ai' | 'system' = 'ai'
-  private speakerId = 77
+  private speakerId = 3
   private timerId: ReturnType<typeof setTimeout> | null = null
   private activeCallbacks: TtsCallbacks | null = null
 
@@ -72,7 +74,7 @@ class TtsEngine {
   setVoiceConfig(engine: 'ai' | 'system', speakerId: number) {
     this.engineMode = engine
     if (speakerId >= 0) {
-      this.speakerId = Math.max(0, Math.min(186, Math.round(speakerId)))
+      this.speakerId = Math.max(0, Math.min(102, Math.round(speakerId)))
     }
   }
 
@@ -85,7 +87,7 @@ class TtsEngine {
         }
         return {
           available: Boolean(parsed.available),
-          numSpeakers: parsed.numSpeakers || 187
+          numSpeakers: parsed.numSpeakers || 103
         }
       } catch {
         // ignore

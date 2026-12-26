@@ -1,6 +1,6 @@
 {
   "name": "wind-reader",
-  "version": "1.2.0",
+  "version": "1.2.2",
   "private": true,
   "description": "轻量化离线电子书阅读器（uni-app Vue 3 + TypeScript）",
   "scripts": {
