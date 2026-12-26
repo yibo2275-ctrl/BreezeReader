@@ -328,6 +328,7 @@ let ignoreEdgeSwipe = false
 let prevAndroidBack: (() => boolean) | undefined
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let readingTrackTimer: ReturnType<typeof setInterval> | null = null
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null
 let lastTrackTime = Date.now()
 let lastLightTheme: 'paper' | 'warm' | 'green' = 'warm'
 
@@ -498,6 +499,11 @@ function persistProgress() {
     currentPageIndex.value,
     overallProgress.value
   )
+  // 翻页停顿 5 秒后自动静默推云端，锁屏也不丢进度
+  if (autoSyncTimer) clearTimeout(autoSyncTimer)
+  autoSyncTimer = setTimeout(() => {
+    cloudSyncService.syncNow({ silent: true, force: true })
+  }, 5000)
 }
 
 function flushReadingTime() {
@@ -601,6 +607,7 @@ onUnmounted(() => {
   }
   if (clockTimer) clearInterval(clockTimer)
   if (readingTrackTimer) clearInterval(readingTrackTimer)
+  if (autoSyncTimer) clearTimeout(autoSyncTimer)
 })
 
 watch(

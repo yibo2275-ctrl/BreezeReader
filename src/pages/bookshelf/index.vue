@@ -234,7 +234,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useBookshelfStore, type SortMode } from '@/stores/bookshelf'
 import { useSettingsStore } from '@/stores/settings'
@@ -259,18 +259,39 @@ const showGroupModal = ref(false)
 const newGroupName = ref('')
 const showMoveModal = ref(false)
 
+async function runSilentShelfSync() {
+  if (!(await cloudSyncService.canSync())) return
+  const res = await cloudSyncService.syncNow({ silent: true })
+  if (res.ok) {
+    await settingsStore.init()
+    bookshelfStore.initialized = false
+    await bookshelfStore.init()
+  }
+}
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    runSilentShelfSync()
+  }
+}
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
+})
+
+onUnmounted(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
+})
+
 onShow(async () => {
   if (!bookshelfStore.initialized) {
     await bookshelfStore.init()
   }
-  if (await cloudSyncService.canSync()) {
-    const res = await cloudSyncService.syncNow({ silent: true })
-    if (res.ok) {
-      await settingsStore.init()
-      bookshelfStore.initialized = false
-      await bookshelfStore.init()
-    }
-  }
+  await runSilentShelfSync()
 })
 
 // 本周累计阅读分钟数
@@ -402,9 +423,14 @@ function batchDelete() {
     confirmColor: '#E2524C',
     success: async (res) => {
       if (res.confirm) {
-        await bookshelfStore.deleteBooks(Array.from(selectedIds.value))
+        const ids = Array.from(selectedIds.value)
+        const targets = bookshelfStore.books
+          .filter((b) => selectedIds.value.has(b.id))
+          .map((b) => ({ title: b.title, format: b.format }))
+        await bookshelfStore.deleteBooks(ids)
         uni.showToast({ title: '已删除', icon: 'none' })
         toggleManageMode()
+        cloudSyncService.recordDeletedBooks(targets)
       }
     }
   })
@@ -449,7 +475,8 @@ function triggerImport() {
     try {
       for (const file of files) {
         const buffer = await file.arrayBuffer()
-        await bookshelfStore.importBookBuffer(file.name, buffer)
+        const meta = await bookshelfStore.importBookBuffer(file.name, buffer)
+        if (meta) await cloudSyncService.clearDeletedBook(meta.title, meta.format)
         importedCount++
       }
       uni.hideLoading()

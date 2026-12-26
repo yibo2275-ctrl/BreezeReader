@@ -2,6 +2,7 @@
 import { onLaunch, onShow, onHide } from '@dcloudio/uni-app'
 import { useSettingsStore } from '@/stores/settings'
 import { useBookshelfStore } from '@/stores/bookshelf'
+import { cloudSyncService } from '@/core/sync'
 
 function syncAndroidInsets() {
   if (typeof window === 'undefined' || !window.AndroidNative?.getSafeInsets) return
@@ -54,7 +55,8 @@ onShow(() => {
 })
 
 onHide(() => {
-  // App backgrounded
+  // 手机切后台/锁屏时静默推送最新阅读进度
+  cloudSyncService.syncNow({ silent: true, force: true })
 })
 </script>
 

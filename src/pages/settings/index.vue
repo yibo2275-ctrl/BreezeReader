@@ -203,7 +203,7 @@
           <text class="row-name">关于清风阅读</text>
         </view>
         <view class="row-right">
-          <text class="row-hint">v1.2.3</text>
+          <text class="row-hint">v1.2.4</text>
           <text class="row-arrow">›</text>
         </view>
       </view>
@@ -497,7 +497,7 @@ function showAbout() {
   uni.showModal({
     title: '关于清风阅读',
     content:
-      '版本：v1.2.2\n支持格式：TXT（自动识别 UTF-8 / GBK / GB18030）、EPUB\n数据存储：本地离线存储 + 私人云端全量书库与进度同步，内置 Kokoro v1.1 离线 AI 语音朗读。',
+      '版本：v1.2.4\n支持格式：TXT（自动识别 UTF-8 / GBK / GB18030）、EPUB\n数据存储：本地离线存储 + 私人云端全量书库与进度同步，内置 Kokoro v1.1 离线 AI 语音朗读。',
     showCancel: false,
     confirmColor: '#E2524C'
   })

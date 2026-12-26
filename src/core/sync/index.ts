@@ -31,10 +31,12 @@ interface SyncPayload {
   notes?: ReadingNote[]
   stats?: DailyReadingStat[]
   bookProgress?: SyncBookProgress[]
+  deletedBooks?: Record<string, number>
 }
 
 const DEFAULT_SERVER = 'https://windprologue.com'
 const CONFIG_KEY = 'cloudSyncConfig'
+const DELETED_KEY = 'deletedBooksMap'
 
 async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
   const controller = new AbortController()
@@ -159,6 +161,52 @@ class CloudSyncService {
     return Boolean(cfg.token && cfg.serverUrl)
   }
 
+  async getDeletedBooks(): Promise<Record<string, number>> {
+    return (await storageService.getKV<Record<string, number>>(DELETED_KEY)) || {}
+  }
+
+  async recordDeletedBooks(books: Array<{ title: string; format: string }>): Promise<void> {
+    if (books.length === 0) return
+    const map = await this.getDeletedBooks()
+    const now = Date.now()
+    const keys: string[] = []
+    for (const b of books) {
+      const k = this.bookKeyOf(b.title, b.format)
+      map[k] = now
+      keys.push(k)
+    }
+    await storageService.setKV(DELETED_KEY, map)
+
+    if (!(await this.canSync())) return
+    const cfg = await this.getConfig()
+    const embedded = this.isEmbeddedWebsiteMode()
+    const headers: Record<string, string> = {}
+    if (!embedded && cfg.token) headers.Authorization = `Bearer ${cfg.token}`
+    const credentials: RequestCredentials = embedded ? 'include' : 'omit'
+
+    for (const k of keys) {
+      try {
+        await fetchWithTimeout(
+          `${cfg.serverUrl}/breeze/books?key=${encodeURIComponent(k)}`,
+          { method: 'DELETE', headers, credentials },
+          10000
+        )
+      } catch {
+        // ignore
+      }
+    }
+    await this.syncNow({ silent: true, force: true })
+  }
+
+  async clearDeletedBook(title: string, format: string): Promise<void> {
+    const map = await this.getDeletedBooks()
+    const k = this.bookKeyOf(title, format)
+    if (k in map) {
+      delete map[k]
+      await storageService.setKV(DELETED_KEY, map)
+    }
+  }
+
   async syncNow(options?: { silent?: boolean; force?: boolean }): Promise<{ ok: boolean; updatedAt?: number; error?: string }> {
     const silent = Boolean(options?.silent)
     const force = Boolean(options?.force)
@@ -203,7 +251,13 @@ class CloudSyncService {
       }
 
       // 双向同步用户导入的电子书（云端有本地无 -> 拉取；本地有云端无 -> 分块上传）
-      await this.syncBooks(cfg.serverUrl, headers, embedded, data.payload?.bookProgress || [])
+      await this.syncBooks(
+        cfg.serverUrl,
+        headers,
+        embedded,
+        data.payload?.bookProgress || [],
+        data.payload?.deletedBooks || {}
+      )
 
       const now = data.updatedAt || Date.now()
       this.lastAutoSyncAt = Date.now()
@@ -230,7 +284,8 @@ class CloudSyncService {
     serverUrl: string,
     headers: Record<string, string>,
     embedded: boolean,
-    remoteProgressList: SyncBookProgress[]
+    remoteProgressList: SyncBookProgress[],
+    deletedBooks: Record<string, number>
   ): Promise<void> {
     const credentials: RequestCredentials = embedded ? 'include' : 'omit'
     const listRes = await fetchWithTimeout(`${serverUrl}/breeze/books`, { headers, credentials }, 15000)
@@ -248,8 +303,18 @@ class CloudSyncService {
       progressByKey.set(this.bookKeyOf(p.title, p.format), p)
     }
 
-    // 1. 拉取云端有但本地没有的书
+    // 1. 拉取云端有但本地没有、且未被删除的书
     for (const rb of remoteBooks) {
+      const delAt = deletedBooks[rb.bookKey] || 0
+      if (delAt > 0 && delAt >= (rb.meta?.addedAt || rb.updated || 0)) {
+        // 云端残留的已删书籍，顺手清理掉
+        fetchWithTimeout(
+          `${serverUrl}/breeze/books?key=${encodeURIComponent(rb.bookKey)}`,
+          { method: 'DELETE', headers, credentials },
+          10000
+        ).catch(() => {})
+        continue
+      }
       if (localKeySet.has(rb.bookKey)) continue
       try {
         this.emitProgress(`正在下载《${rb.meta?.title || '电子书'}》…`)
@@ -339,14 +404,15 @@ class CloudSyncService {
   }
 
   private async buildLocalPayload(): Promise<SyncPayload> {
-    const [settings, groups, bookmarks, notes, stats, books, readerName] = await Promise.all([
+    const [settings, groups, bookmarks, notes, stats, books, readerName, deletedBooks] = await Promise.all([
       storageService.getKV<ReaderSettings>('settings'),
       storageService.getKV<BookGroup[]>('groups'),
       storageService.getBookmarks(),
       storageService.getNotes(),
       storageService.getStats(),
       storageService.getAllBooks(),
-      storageService.getKV<string>('readerName')
+      storageService.getKV<string>('readerName'),
+      this.getDeletedBooks()
     ])
 
     const bookProgress: SyncBookProgress[] = books.map((b) => ({
@@ -370,11 +436,30 @@ class CloudSyncService {
       bookmarks,
       notes,
       stats,
-      bookProgress
+      bookProgress,
+      deletedBooks
     }
   }
 
   private async applyRemotePayload(payload: SyncPayload): Promise<void> {
+    if (payload.deletedBooks && typeof payload.deletedBooks === 'object') {
+      const localDeleted = await this.getDeletedBooks()
+      const mergedDeleted: Record<string, number> = { ...localDeleted }
+      for (const [k, ts] of Object.entries(payload.deletedBooks)) {
+        mergedDeleted[k] = Math.max(mergedDeleted[k] || 0, Number(ts) || 0)
+      }
+      await storageService.setKV(DELETED_KEY, mergedDeleted)
+
+      // 删除另一端已移除的书籍（包括内置示例书）
+      const currentBooks = await storageService.getAllBooks()
+      for (const b of currentBooks) {
+        const k = this.bookKeyOf(b.title, b.format)
+        const delAt = mergedDeleted[k] || 0
+        if (delAt > 0 && (b.id.startsWith('sample-') || delAt >= (b.addedAt || 0))) {
+          await storageService.deleteBook(b.id)
+        }
+      }
+    }
     if (payload.readerName) {
       await storageService.setKV('readerName', payload.readerName)
     }
