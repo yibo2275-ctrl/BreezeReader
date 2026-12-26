@@ -293,4 +293,50 @@ function onSpeakerSlide(e: any) {
   font-size: 28rpx;
   font-weight: 600;
 }
+
+@media (min-width: 768px) {
+  .tts-mask {
+    justify-content: center;
+    align-items: center;
+    padding: 24px;
+  }
+
+  .tts-sheet {
+    max-width: 480px;
+    border-radius: 20px;
+    padding: 24px;
+    gap: 16px;
+  }
+
+  .sheet-title {
+    font-size: 18px;
+  }
+
+  .sheet-sub,
+  .sec-label,
+  .sample-btn,
+  .preset-chip,
+  .rate-chip,
+  .id-num {
+    font-size: 13px;
+  }
+
+  .preset-chip {
+    height: 38px;
+    cursor: pointer;
+  }
+
+  .rate-chip {
+    height: 34px;
+    line-height: 32px;
+    cursor: pointer;
+  }
+
+  .primary-btn {
+    height: 44px;
+    line-height: 44px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+}
 </style>

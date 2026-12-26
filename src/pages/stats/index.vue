@@ -358,4 +358,44 @@ function openBook(bookId: string) {
   font-size: 24rpx;
   color: #666666;
 }
+
+@media (min-width: 768px) {
+  .stats-page {
+    padding-bottom: 100px;
+  }
+
+  .stats-header {
+    padding: 28px 32px 20px;
+  }
+
+  .page-header,
+  .hero-card,
+  .stats-body {
+    max-width: 780px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .page-title {
+    font-size: 24px;
+  }
+
+  .hero-card,
+  .section-card {
+    border-radius: 16px;
+    padding: 22px 26px;
+  }
+
+  .hero-value {
+    font-size: 28px;
+  }
+
+  .metric-num {
+    font-size: 18px;
+  }
+
+  .section-title {
+    font-size: 16px;
+  }
+}
 </style>

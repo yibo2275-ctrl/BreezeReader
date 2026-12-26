@@ -463,8 +463,31 @@ function updateViewport() {
       // ignore
     }
   }
-  viewportWidth.value = info.windowWidth || 375
+  const rawW = info.windowWidth || 375
+  // 电脑宽屏下限制正文排版宽度为 780px，护眼且易读
+  viewportWidth.value = rawW >= 768 ? Math.min(rawW - 48, 780) : rawW
   viewportHeight.value = Math.max(360, (info.windowHeight || 640) - topInset - bottomInset)
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if (noteModalVisible.value || drawerVisible.value || settingsVisible.value || ttsPanelVisible.value) {
+    if (e.key === 'Escape') {
+      noteModalVisible.value = false
+      drawerVisible.value = false
+      settingsVisible.value = false
+      ttsPanelVisible.value = false
+    }
+    return
+  }
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+    e.preventDefault()
+    toolbarVisible.value = false
+    goNextPage()
+  } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+    e.preventDefault()
+    toolbarVisible.value = false
+    goPrevPage()
+  }
 }
 
 function persistProgress() {
@@ -527,6 +550,8 @@ onLoad(async (query) => {
       if (dir === 'next') goNextPage()
       else goPrevPage()
     }
+    window.addEventListener('keydown', handleKeydown)
+    window.addEventListener('resize', updateViewport)
   }
 
   if (!settingsStore.initialized) await settingsStore.init()
@@ -567,6 +592,8 @@ onUnmounted(() => {
   cloudSyncService.syncNow({ silent: true, force: true })
   ttsEngine.stop()
   if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown)
+    window.removeEventListener('resize', updateViewport)
     window.__onAndroidBack = prevAndroidBack
     window.__onAndroidVolumeKey = undefined
     window.AndroidNative?.setVolumeKeyTurn?.(false)
@@ -1279,6 +1306,42 @@ function goBack() {
   }
   &.save {
     color: #ffffff;
+  }
+}
+
+/* 电脑宽屏阅读器居中护眼排版 */
+@media (min-width: 768px) {
+  .reader-header,
+  .paged-reader,
+  .scroll-content,
+  .reader-footer {
+    width: 100%;
+    max-width: 780px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .reader-header {
+    height: 44px;
+    padding: 0 22px;
+    font-size: 13px;
+  }
+
+  .reader-footer {
+    height: 40px;
+    padding: 0 22px;
+    font-size: 12px;
+  }
+
+  .bottom-toolbar {
+    max-width: 640px;
+    left: 50%;
+    right: auto;
+    bottom: 18px;
+    transform: translateX(-50%);
+    border-radius: 18px;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    padding: 14px 22px;
   }
 }
 </style>

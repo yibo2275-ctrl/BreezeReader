@@ -84,4 +84,25 @@ textarea {
   padding-bottom: var(--android-nav-bar, env(safe-area-inset-bottom, 0px)) !important;
   box-sizing: content-box !important;
 }
+
+/* 电脑宽屏网页端：底部 Tab 改为精致居中悬浮胶囊导航 */
+@media (min-width: 768px) {
+  .uni-tabbar {
+    width: 360px !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: 18px !important;
+    transform: translateX(-50%) !important;
+    border-radius: 999px !important;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.1) !important;
+    border: 1px solid rgba(0, 0, 0, 0.06) !important;
+    background: rgba(255, 255, 255, 0.92) !important;
+    backdrop-filter: blur(12px) !important;
+    overflow: hidden !important;
+  }
+
+  .uni-tabbar-border {
+    display: none !important;
+  }
+}
 </style>

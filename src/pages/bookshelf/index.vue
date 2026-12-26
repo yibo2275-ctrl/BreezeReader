@@ -1100,4 +1100,204 @@ function triggerImport() {
     border-bottom: none;
   }
 }
+
+/* 电脑宽屏网页端专属桌面布局（类似微信读书/Apple Books 桌面端） */
+@media (min-width: 768px) {
+  .shelf-page {
+    padding-bottom: 100px;
+  }
+
+  .header-bg {
+    padding: 20px 32px 16px;
+  }
+
+  .top-bar,
+  .search-wrap,
+  .hero-card,
+  .group-bar,
+  .shelf-body {
+    max-width: 1080px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .top-bar {
+    height: 48px;
+    margin-bottom: 14px;
+  }
+
+  .week-label {
+    font-size: 14px;
+  }
+
+  .week-num {
+    font-size: 22px;
+  }
+
+  .top-icons {
+    gap: 18px;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    cursor: pointer;
+    transition: background 0.18s ease;
+
+    &:hover {
+      background: rgba(0, 0, 0, 0.05);
+    }
+  }
+
+  .ico-clock {
+    width: 19px;
+    height: 19px;
+    border-width: 1.8px;
+    &::before {
+      top: 3px;
+      width: 1.8px;
+      height: 6px;
+    }
+    &::after {
+      width: 5px;
+      height: 1.8px;
+    }
+  }
+
+  .ico-search {
+    width: 16px;
+    height: 16px;
+    border-width: 1.8px;
+    &::after {
+      right: -5px;
+      bottom: -4px;
+      width: 6px;
+      height: 1.8px;
+    }
+  }
+
+  .ico-more {
+    gap: 3px;
+    .dot {
+      width: 4px;
+      height: 4px;
+    }
+  }
+
+  .more-popover {
+    top: 66px;
+    right: max(32px, calc((100vw - 1080px) / 2));
+    width: 180px;
+    border-radius: 12px;
+    padding: 6px 0;
+  }
+
+  .pop-item {
+    padding: 10px 16px;
+    gap: 10px;
+    cursor: pointer;
+  }
+
+  .pop-text {
+    font-size: 13px;
+  }
+
+  .hero-card {
+    border-radius: 16px;
+    margin-bottom: 10px;
+  }
+
+  .hero-top {
+    padding: 16px 22px;
+    gap: 16px;
+    cursor: pointer;
+  }
+
+  .hero-title {
+    font-size: 17px;
+  }
+
+  .hero-sub {
+    font-size: 13px;
+  }
+
+  .hero-divider {
+    margin: 0 22px;
+  }
+
+  .hero-bottom {
+    padding: 12px 22px;
+  }
+
+  .hero-tip {
+    font-size: 13px;
+  }
+
+  .hero-action {
+    cursor: pointer;
+    gap: 6px;
+  }
+
+  .action-badge {
+    width: 22px;
+    height: 22px;
+    line-height: 21px;
+    font-size: 15px;
+  }
+
+  .action-text {
+    font-size: 13px;
+  }
+
+  .group-bar {
+    padding: 6px 32px 12px;
+  }
+
+  .group-chip {
+    padding: 5px 14px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .shelf-body {
+    padding: 18px 32px 0;
+  }
+
+  .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 162px));
+    justify-content: space-between;
+    gap: 28px 24px;
+  }
+
+  .grid-item {
+    cursor: pointer;
+    transition: transform 0.2s ease;
+
+    &:hover {
+      transform: translateY(-4px);
+    }
+  }
+
+  .grid-title {
+    margin-top: 10px;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .grid-sub {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+
+  .manage-bar {
+    max-width: 560px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: 84px;
+    padding: 12px 18px;
+    border-radius: 14px;
+  }
+}
 </style>

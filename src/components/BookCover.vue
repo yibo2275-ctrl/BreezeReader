@@ -205,4 +205,50 @@ const paperVariant = computed(() => {
   border-bottom-right-radius: 4rpx;
   box-shadow: 0 2rpx 6rpx rgba(226, 82, 76, 0.35);
 }
+
+@media (min-width: 768px) {
+  .book-cover {
+    border-radius: 8px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08), 0 2px 5px rgba(0, 0, 0, 0.04);
+
+    &.is-compact {
+      width: 56px;
+      height: 76px;
+      border-radius: 6px;
+    }
+
+    &.is-square {
+      width: 58px;
+      height: 58px;
+      border-radius: 10px;
+    }
+  }
+
+  .cover-paper {
+    padding: 10px;
+  }
+
+  .paper-inner {
+    padding: 12px 10px;
+  }
+
+  .paper-title {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .paper-author {
+    font-size: 11px;
+  }
+
+  .paper-format {
+    font-size: 10px;
+  }
+
+  .pin-ribbon {
+    right: 10px;
+    width: 9px;
+    height: 16px;
+  }
+}
 </style>

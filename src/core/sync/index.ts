@@ -36,9 +36,33 @@ interface SyncPayload {
 const DEFAULT_SERVER = 'https://windprologue.com'
 const CONFIG_KEY = 'cloudSyncConfig'
 
+async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('请求超时，请检查网络连接')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 class CloudSyncService {
   private syncing = false
   private lastAutoSyncAt = 0
+  private progressListener: ((msg: string) => void) | null = null
+
+  setProgressListener(fn: ((msg: string) => void) | null) {
+    this.progressListener = fn
+  }
+
+  private emitProgress(msg: string) {
+    this.progressListener?.(msg)
+  }
 
   isEmbeddedWebsiteMode(): boolean {
     if (typeof window === 'undefined') return false
@@ -93,16 +117,16 @@ class CloudSyncService {
 
   async login(serverUrl: string, email: string, password: string): Promise<CloudSyncConfig> {
     const base = (serverUrl || DEFAULT_SERVER).trim().replace(/\/+$/, '')
-    const res = await fetch(`${base}/breeze/auth`, {
+    const res = await fetchWithTimeout(`${base}/breeze/auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: this.isEmbeddedWebsiteMode() ? 'include' : 'omit',
       body: JSON.stringify({ email: email.trim(), password })
-    })
+    }, 15000)
 
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
-      throw new Error(data?.data?.message || data?.message || '登录失败，请检查邮箱、密码或网络')
+      throw new Error(data?.data?.message || data?.message || `登录失败（HTTP ${res.status}）`)
     }
 
     return this.saveConfig({
@@ -151,6 +175,7 @@ class CloudSyncService {
     }
 
     this.syncing = true
+    this.emitProgress('正在同步阅读进度…')
     try {
       const localPayload = await this.buildLocalPayload()
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -158,12 +183,12 @@ class CloudSyncService {
         headers.Authorization = `Bearer ${cfg.token}`
       }
 
-      const res = await fetch(`${cfg.serverUrl}/breeze/sync`, {
+      const res = await fetchWithTimeout(`${cfg.serverUrl}/breeze/sync`, {
         method: 'POST',
         headers,
         credentials: embedded ? 'include' : 'omit',
         body: JSON.stringify(localPayload)
-      })
+      }, 20000)
 
       if (res.status === 401 || res.status === 403) {
         return { ok: false, error: '登录已过期，请重新登录云端同步账号' }
@@ -183,14 +208,17 @@ class CloudSyncService {
       const now = data.updatedAt || Date.now()
       this.lastAutoSyncAt = Date.now()
       await this.saveConfig({ lastSyncAt: now })
+      this.emitProgress('')
       return { ok: true, updatedAt: now }
     } catch (err: any) {
+      this.emitProgress('')
       if (!silent) {
         console.error('Cloud sync failed:', err)
       }
       return { ok: false, error: err?.message || '网络不可用，已保存在本地' }
     } finally {
       this.syncing = false
+      this.emitProgress('')
     }
   }
 
@@ -205,7 +233,7 @@ class CloudSyncService {
     remoteProgressList: SyncBookProgress[]
   ): Promise<void> {
     const credentials: RequestCredentials = embedded ? 'include' : 'omit'
-    const listRes = await fetch(`${serverUrl}/breeze/books`, { headers, credentials })
+    const listRes = await fetchWithTimeout(`${serverUrl}/breeze/books`, { headers, credentials }, 15000)
     if (!listRes.ok) return
 
     const listData = (await listRes.json()) as { books?: Array<{ bookKey: string; meta: BookMeta; updated: number }> }
@@ -224,10 +252,12 @@ class CloudSyncService {
     for (const rb of remoteBooks) {
       if (localKeySet.has(rb.bookKey)) continue
       try {
-        const detailRes = await fetch(`${serverUrl}/breeze/books?key=${encodeURIComponent(rb.bookKey)}`, {
-          headers,
-          credentials
-        })
+        this.emitProgress(`正在下载《${rb.meta?.title || '电子书'}》…`)
+        const detailRes = await fetchWithTimeout(
+          `${serverUrl}/breeze/books?key=${encodeURIComponent(rb.bookKey)}`,
+          { headers, credentials },
+          30000
+        )
         if (!detailRes.ok) continue
         const detail = (await detailRes.json()) as {
           meta: BookMeta
@@ -254,7 +284,7 @@ class CloudSyncService {
       }
     }
 
-    // 2. 上传本地用户导入但云端没有的书（跳过内置示例书，按 280KB 分块避开 Nginx 体积限制）
+    // 2. 上传本地用户导入但云端没有的书（跳过内置示例书，按 140KB 分块避开 Nginx 体积限制）
     for (const lb of localBooks) {
       if (lb.id.startsWith('sample-')) continue
       const bKey = this.bookKeyOf(lb.title, lb.format)
@@ -281,19 +311,24 @@ class CloudSyncService {
         if (currentBatch.length > 0) chunks.push(currentBatch)
 
         for (let i = 0; i < chunks.length; i++) {
-          const upRes = await fetch(`${serverUrl}/breeze/books`, {
-            method: 'POST',
-            headers,
-            credentials,
-            body: JSON.stringify({
-              bookKey: bKey,
-              meta: i === 0 ? lb : undefined,
-              outlines: i === 0 ? bundle.outlines : undefined,
-              chapters: chunks[i],
-              chunkIndex: i,
-              totalChunks: chunks.length
-            })
-          })
+          this.emitProgress(`正在上传《${lb.title}》(${i + 1}/${chunks.length})…`)
+          const upRes = await fetchWithTimeout(
+            `${serverUrl}/breeze/books`,
+            {
+              method: 'POST',
+              headers,
+              credentials,
+              body: JSON.stringify({
+                bookKey: bKey,
+                meta: i === 0 ? lb : undefined,
+                outlines: i === 0 ? bundle.outlines : undefined,
+                chapters: chunks[i],
+                chunkIndex: i,
+                totalChunks: chunks.length
+              })
+            },
+            25000
+          )
           if (!upRes.ok) break
         }
         remoteKeySet.add(bKey)

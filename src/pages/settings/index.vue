@@ -150,7 +150,7 @@
           <view class="row-text">
             <text class="row-name">云端同步（手机 / 网页）</text>
             <text class="row-sub">
-              {{ syncEmail ? `已连接 ${syncEmail}` : '登录风序曲站长账号，跨端同步阅读进度' }}
+              {{ syncProgressText || (syncEmail ? `已连接 ${syncEmail}` : '登录风序曲站长账号，跨端同步阅读进度') }}
             </text>
           </view>
         </view>
@@ -203,7 +203,7 @@
           <text class="row-name">关于清风阅读</text>
         </view>
         <view class="row-right">
-          <text class="row-hint">v1.2.2</text>
+          <text class="row-hint">v1.2.3</text>
           <text class="row-arrow">›</text>
         </view>
       </view>
@@ -243,7 +243,7 @@
           <view class="modal-footer">
             <view class="modal-btn cancel" @tap="showSyncModal = false">取消</view>
             <view class="modal-btn primary" @tap="handleSyncLogin">
-              {{ syncing ? '登录中…' : '登录并同步' }}
+              {{ loggingIn ? '验证中…' : '登录并同步' }}
             </view>
           </view>
         </template>
@@ -270,7 +270,9 @@ const editingName = ref('')
 
 const isEmbeddedWeb = cloudSyncService.isEmbeddedWebsiteMode()
 const showSyncModal = ref(false)
+const loggingIn = ref(false)
 const syncing = ref(false)
+const syncProgressText = ref('')
 const syncServerUrl = ref('https://windprologue.com')
 const syncEmail = ref('')
 const syncLastAt = ref(0)
@@ -438,35 +440,32 @@ async function handleQuickSync() {
 }
 
 async function handleSyncLogin() {
+  if (loggingIn.value) return
   if (!loginEmail.value.trim() || !loginPassword.value) {
     uni.showToast({ title: '请填写邮箱和密码', icon: 'none' })
     return
   }
-  syncing.value = true
+  loggingIn.value = true
   try {
     await cloudSyncService.login(syncServerUrl.value, loginEmail.value, loginPassword.value)
-    const res = await cloudSyncService.syncNow({ force: true })
     await refreshSyncState()
-    if (res.ok) {
-      await settingsStore.init()
-      bookshelfStore.initialized = false
-      await bookshelfStore.init()
-      const savedName = await storageService.getKV<string>('readerName')
-      if (savedName) readerName.value = savedName
-      showSyncModal.value = false
-      uni.showToast({ title: '已登录并同步完成', icon: 'success' })
-    } else {
-      uni.showToast({ title: res.error || '同步失败', icon: 'none' })
-    }
+    showSyncModal.value = false
+    uni.showToast({ title: '登录成功，正在同步书库…', icon: 'none' })
+    loggingIn.value = false
+    // 登录成功后在后台异步同步，不阻塞登录弹窗
+    handleManualSync()
   } catch (err: any) {
+    loggingIn.value = false
     uni.showToast({ title: err?.message || '登录失败', icon: 'none' })
-  } finally {
-    syncing.value = false
   }
 }
 
 async function handleManualSync() {
+  if (syncing.value) return
   syncing.value = true
+  cloudSyncService.setProgressListener((msg) => {
+    syncProgressText.value = msg
+  })
   try {
     const res = await cloudSyncService.syncNow({ force: true })
     await refreshSyncState()
@@ -482,6 +481,8 @@ async function handleManualSync() {
     }
   } finally {
     syncing.value = false
+    syncProgressText.value = ''
+    cloudSyncService.setProgressListener(null)
   }
 }
 
@@ -928,6 +929,97 @@ function showAbout() {
   &.primary {
     background: #e2524c;
     color: #ffffff;
+  }
+}
+
+@media (min-width: 768px) {
+  .mine-page {
+    padding-bottom: 100px;
+  }
+
+  .profile-header {
+    padding: 24px 32px 24px;
+  }
+
+  .header-top-row,
+  .user-row,
+  .summary-strip,
+  .goal-card,
+  .menu-group {
+    max-width: 740px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .avatar-circle {
+    width: 66px;
+    height: 66px;
+  }
+
+  .avatar-char {
+    font-size: 26px;
+  }
+
+  .user-name {
+    font-size: 22px;
+  }
+
+  .duration-text {
+    font-size: 13px;
+  }
+
+  .summary-num {
+    font-size: 24px;
+  }
+
+  .summary-label {
+    font-size: 13px;
+  }
+
+  .goal-card {
+    border-radius: 16px;
+    padding: 20px 26px;
+  }
+
+  .goal-val {
+    font-size: 22px;
+  }
+
+  .goal-lbl {
+    font-size: 12px;
+  }
+
+  .goal-cta {
+    padding: 9px 26px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  .menu-group {
+    border-radius: 16px;
+    margin-bottom: 14px;
+    padding: 0 24px;
+  }
+
+  .menu-row {
+    min-height: 60px;
+    padding: 12px 0;
+  }
+
+  .menu-ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    font-size: 14px;
+  }
+
+  .row-name {
+    font-size: 15px;
+  }
+
+  .row-sub,
+  .row-hint {
+    font-size: 12px;
   }
 }
 </style>
