@@ -217,12 +217,12 @@
       @update="handleUpdateSettings"
     />
 
-    <!-- 离线 AI 听书音色与语速面板 -->
+    <!-- 真人神经语音听书面板 -->
     <TtsControlPanel
       :visible="ttsPanelVisible"
       :tts-active="ttsActive"
       :engine="ttsEngineMode"
-      :speaker-id="ttsSpeakerId"
+      :voice-id="ttsVoiceId"
       :rate="ttsRate"
       :sleep-minutes="ttsSleepMinutes"
       :theme="theme"
@@ -300,8 +300,8 @@ const drawerVisible = ref(false)
 const settingsVisible = ref(false)
 const ttsPanelVisible = ref(false)
 const ttsActive = ref(false)
-const ttsEngineMode = ref<'ai' | 'system'>('ai')
-const ttsSpeakerId = ref(3)
+const ttsEngineMode = ref<'cloud' | 'system'>('cloud')
+const ttsVoiceId = ref('zh-CN-XiaoxiaoNeural')
 const ttsRate = ref(1.0)
 const ttsSleepMinutes = ref(0)
 const transitionClass = ref('')
@@ -566,15 +566,13 @@ onLoad(async (query) => {
   syncVolumeKeyTurn()
 
   // 读取上次保存的听书音色与语速偏好
-  const savedTts = await storageService.getKV<{ engine?: 'ai' | 'system'; speakerId?: number; rate?: number }>('ttsConfig')
+  const savedTts = await storageService.getKV<{ engine?: 'cloud' | 'system'; voiceId?: string; rate?: number }>('ttsConfig')
   if (savedTts) {
-    if (savedTts.engine === 'ai' || savedTts.engine === 'system') ttsEngineMode.value = savedTts.engine
-    if (typeof savedTts.speakerId === 'number') {
-      ttsSpeakerId.value = savedTts.speakerId >= 3 && savedTts.speakerId <= 102 ? savedTts.speakerId : 3
-    }
+    if (savedTts.engine === 'cloud' || savedTts.engine === 'system') ttsEngineMode.value = savedTts.engine
+    if (typeof savedTts.voiceId === 'string' && savedTts.voiceId) ttsVoiceId.value = savedTts.voiceId
     if (typeof savedTts.rate === 'number') ttsRate.value = savedTts.rate
   }
-  ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsSpeakerId.value)
+  ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsVoiceId.value)
   ttsEngine.setRate(ttsRate.value)
 
   const bookId = query?.id ? decodeURIComponent(String(query.id)) : bookshelfStore.books[0]?.id
@@ -850,18 +848,18 @@ function openTtsPanel() {
 }
 
 function saveTtsPrefs() {
-  ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsSpeakerId.value)
+  ttsEngine.setVoiceConfig(ttsEngineMode.value, ttsVoiceId.value)
   ttsEngine.setRate(ttsRate.value)
   storageService.setKV('ttsConfig', {
     engine: ttsEngineMode.value,
-    speakerId: ttsSpeakerId.value,
+    voiceId: ttsVoiceId.value,
     rate: ttsRate.value
   })
 }
 
-function handleChangeTtsVoice(engine: 'ai' | 'system', speakerId: number) {
+function handleChangeTtsVoice(engine: 'cloud' | 'system', voiceId: string) {
   ttsEngineMode.value = engine
-  if (speakerId >= 0) ttsSpeakerId.value = speakerId
+  if (voiceId) ttsVoiceId.value = voiceId
   saveTtsPrefs()
   if (ttsActive.value) {
     startCurrentTts()

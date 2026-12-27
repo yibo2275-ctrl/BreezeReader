@@ -27,7 +27,6 @@ import java.util.UUID;
 public class MainActivity extends BridgeActivity {
     private TextToSpeech systemTts;
     private boolean systemTtsReady = false;
-    private OfflineAiTtsManager aiTtsManager;
     private volatile boolean volumeKeyTurnEnabled = false;
     private int lastStatusBarPx = 0;
     private int lastNavBarPx = 0;
@@ -58,9 +57,7 @@ public class MainActivity extends BridgeActivity {
             return windowInsets;
         });
 
-        // 2. 初始化内置离线 AI 语音引擎（Sherpa-ONNX fanchen-C 187音色）与系统 TTS 兜底
-        aiTtsManager = new OfflineAiTtsManager(this);
-        aiTtsManager.preloadAsync();
+        // 2. 初始化系统离线 TTS 作为断网兜底
         initSystemTts();
 
         // 3. 挂载原生 JS 桥接
@@ -113,10 +110,6 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        if (aiTtsManager != null) {
-            aiTtsManager.release();
-            aiTtsManager = null;
-        }
         if (systemTts != null) {
             systemTts.stop();
             systemTts.shutdown();
@@ -221,40 +214,12 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public String getAiTtsInfo() {
-            boolean avail = aiTtsManager != null && aiTtsManager.isAvailable();
-            int count = aiTtsManager != null ? aiTtsManager.getNumSpeakers() : 0;
-            return "{\"available\":" + avail + ",\"numSpeakers\":" + count + "}";
-        }
-
-        @JavascriptInterface
-        public boolean speakAi(String text, int speakerId, float rate) {
-            if (aiTtsManager == null || !aiTtsManager.isAvailable()) return false;
-            if (systemTts != null) systemTts.stop();
-            aiTtsManager.speak(text, speakerId, rate, new OfflineAiTtsManager.Callback() {
-                @Override
-                public void onComplete() {
-                    runOnUiThread(() -> evalJs("window.__onAndroidTtsEnd && window.__onAndroidTtsEnd()"));
-                }
-
-                @Override
-                public void onError(String message) {
-                    String safeMsg = message == null ? "AI 语音播放失败" : message.replace("'", "");
-                    runOnUiThread(() -> evalJs("window.__onAndroidTtsError && window.__onAndroidTtsError('" + safeMsg + "')"));
-                }
-            });
-            return true;
-        }
-
-        @JavascriptInterface
         public boolean isTtsAvailable() {
-            return (aiTtsManager != null && aiTtsManager.isAvailable())
-                    || (systemTts != null && systemTtsReady);
+            return systemTts != null && systemTtsReady;
         }
 
         @JavascriptInterface
         public boolean speak(String text, float rate) {
-            if (aiTtsManager != null) aiTtsManager.stop();
             if (systemTts == null || !systemTtsReady || text == null || text.trim().isEmpty()) {
                 return false;
             }
@@ -278,8 +243,9 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void stopSpeak() {
-            if (aiTtsManager != null) aiTtsManager.stop();
-            if (systemTts != null) systemTts.stop();
+            if (systemTts != null) {
+                systemTts.stop();
+            }
         }
     }
 }
